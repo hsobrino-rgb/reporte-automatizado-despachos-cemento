@@ -1,0 +1,459 @@
+/**
+ * REPORTE DIARIO DE DESPACHOS Y REPROCESOS - Cementos Pacasmayo / Manpower
+ *
+ * 1. Ejecuta configurar() una sola vez: crea la carpeta de Drive y la hoja de registro.
+ * 2. Implementar > Nueva implementación > Aplicación web.
+ * Los productos, mangas, frentes, etc. se cambian en la pestaña "Listas" y el PIN en "Config".
+ */
+const TZ = 'America/Lima';
+const NOMBRE = 'Reporte de Despachos Manpower';
+const TURNOS = ['A', 'B', 'C'];
+/** Hora de inicio (Lima, UTC-5). El turno C (11 pm a 7 am) pertenece a la fecha en que empieza. */
+const INICIO_TURNO = { A: '07:00', B: '15:00', C: '23:00' };
+const BOLSONES = ['083', '161'];
+const ROLES = ['Operarios', 'Ayudantes', 'Ayudante bombona'];
+const LISTAS = {
+  'Cementos': ['I', 'MS', 'V', 'HE', 'GU', 'ULTRA-ARM'],
+  'Mangas': ['Manga central', 'Manga máquina 3', 'Manga máquina 6'],
+  'Ubicaciones': ['APT'],
+  'Frentes': ['Frente mangas', 'Frente silo metálico', 'Reproceso'],
+  'Causas de reproceso': ['Estiba', 'Lavado', 'Lluvia']
+};
+const SECCIONES = {
+  granel:   { nombre: 'Granel / Bombona',        unidad: 'TM',       max: 5000 },
+  bigbag:   { nombre: 'Despacho Big Bag',        unidad: 'bolsones', max: 2000 },
+  stock:    { nombre: 'Despacho Big Bag Stock',  unidad: 'bolsones', max: 2000 },
+  personal: { nombre: 'Personal',                unidad: 'personas', max: 100 },
+  gen:      { nombre: 'Generación de reprocesos', unidad: 'bolsones', max: 2000 },
+  avance:   { nombre: 'Avance de reproceso',     unidad: 'bolsones', max: 2000 }
+};
+const COL_REPORTES = ['ID', 'Enviado', 'Fecha', 'Turno', 'Reportado por', 'Estado', 'Granel (TM)',
+  'Big Bag 083', 'Big Bag 161', 'Stock 083', 'Stock 161', 'Reproceso generado', 'Reproceso avanzado',
+  'Personal', 'Observaciones', 'Datos (no editar)'];
+const COL_REGISTRO = ['ID', 'Fecha', 'Turno', 'Sección', 'Concepto', 'Bolsón / Rol', 'Ubicación',
+  'Cantidad', 'Unidad', 'TM', 'Reportado por', 'Estado'];
+const COL_RESUMEN = ['Fecha', 'Turnos reportados', 'Granel (TM)', 'Big Bag 083', 'Big Bag 161',
+  'Stock APT 083', 'Stock APT 161', 'Total despachado (bolsones)', 'TM despacho Big Bag (aprox.)',
+  'TM stock APT (aprox.)', 'Reproceso generado', 'Reproceso avanzado', 'Saldo de reproceso'];
+
+/* ---------- Instalación ---------- */
+
+function configurar() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('SS_ID')) {
+    Logger.log('Ya estaba configurado. Registro: ' + libro_().getUrl());
+    return;
+  }
+  const carpeta = DriveApp.createFolder(NOMBRE);
+  const ss = SpreadsheetApp.create('Registro - ' + NOMBRE);
+  ss.setSpreadsheetTimeZone(TZ);
+  DriveApp.getFileById(ss.getId()).moveTo(carpeta);
+
+  const resumen = ss.getSheets()[0].setName('Resumen diario');
+  encabezar_(resumen, COL_RESUMEN);
+  resumen.getRange('A2:A').setNumberFormat('dd/mm/yyyy');
+
+  const reportes = ss.insertSheet('Reportes');
+  encabezar_(reportes, COL_REPORTES);
+  reportes.getRange('B2:B').setNumberFormat('dd/mm/yyyy hh:mm');
+  reportes.getRange('C2:C').setNumberFormat('dd/mm/yyyy');
+  reportes.hideColumns(COL_REPORTES.length);
+
+  const registro = ss.insertSheet('Registro');
+  encabezar_(registro, COL_REGISTRO);
+  registro.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
+  registro.getRange('F2:F').setNumberFormat('@');
+
+  const listas = ss.insertSheet('Listas');
+  const titulos = Object.keys(LISTAS);
+  encabezar_(listas, titulos);
+  titulos.forEach(function (t, i) {
+    listas.getRange(2, i + 1, LISTAS[t].length, 1).setValues(LISTAS[t].map(function (v) { return [v]; }));
+  });
+
+  const pin = String(100000 + Math.floor(Math.random() * 900000));
+  const config = ss.insertSheet('Config');
+  encabezar_(config, ['Parámetro', 'Valor', 'Nota']);
+  config.getRange('B2').setNumberFormat('@');
+  config.getRange(2, 1, 5, 3).setValues([
+    ['PIN', pin, 'Clave que usan los operadores para entrar. Cámbiala cuando rote el personal.'],
+    ['Peso bolsón 083 (TM)', 1.55, 'Punto medio de 1,4 a 1,7 TM. Reemplázalo por el promedio real de balanza.'],
+    ['Peso bolsón 161 (TM)', 1.5, ''],
+    ['Saldo inicial de reproceso', 0, 'Bolsones pendientes de reproceso al iniciar el sistema.'],
+    ['Días hacia atrás permitidos', 7, 'Antigüedad máxima de la fecha que se puede reportar.']
+  ]);
+
+  props.setProperties({ SS_ID: ss.getId(), CARPETA_ID: carpeta.getId() });
+  Logger.log('LISTO\nCarpeta: ' + carpeta.getUrl() + '\nRegistro: ' + ss.getUrl() + '\nPIN: ' + pin);
+}
+
+/** Ejecútala a mano si anulas o corriges un reporte en la hoja: rehace el resumen y los PDF recientes. */
+function rehacerReportes() {
+  const cfg = config_();
+  const reportes = leerReportes_();
+  escribirResumen_(reportes, cfg);
+  const desde = fechaTexto_(new Date(Date.now() - cfg.dias * 864e5));
+  const fechas = {};
+  reportes.forEach(function (r) { if (r.datos.fecha >= desde) fechas[r.datos.fecha] = true; });
+  Object.keys(fechas).forEach(function (f) { crearPdf_(f, reportes, cfg); });
+}
+
+/* ---------- Página web ---------- */
+
+function doGet() {
+  if (!PropertiesService.getScriptProperties().getProperty('SS_ID')) {
+    return HtmlService.createHtmlOutput('Falta ejecutar la función configurar() en el editor.');
+  }
+  const t = HtmlService.createTemplateFromFile('Pagina');
+  t.logoPacasmayo = LOGO_PACASMAYO;
+  t.logoManpower = LOGO_MANPOWER;
+  return t.evaluate().setTitle('Reporte de Despachos')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+/** Valida el PIN y entrega lo necesario para armar el formulario. */
+function iniciar(pin) {
+  const cfg = validarPin_(pin);
+  const minima = fechaTexto_(new Date(Date.now() - cfg.dias * 864e5));
+  const enviados = {};
+  leerReportes_().forEach(function (r) {
+    if (r.estado !== 'VIGENTE' || r.datos.fecha < minima) return;
+    const k = r.datos.fecha + r.datos.turno;
+    (enviados[k] = enviados[k] || []).push(r.datos.reporta);
+  });
+  return { listas: listas_(), bolsones: BOLSONES, roles: ROLES, inicio: INICIO_TURNO,
+    ahora: Date.now(), dias: cfg.dias, enviados: enviados };
+}
+
+/** Guarda un reporte. modo: '' | 'sumar' | 'reemplazar' (cuando el turno ya tiene reporte). */
+function enviarReporte(pin, bruto, modo) {
+  const cfg = validarPin_(pin);
+  const d = validar_(bruto, cfg);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) throw new Error('El sistema está ocupado. Vuelve a intentar en unos segundos.');
+  try {
+    const ss = libro_();
+    const hoja = ss.getSheetByName('Reportes');
+    let reportes = leerReportes_();
+    const yaGuardado = reportes.some(function (r) { return r.id === d.id; });
+
+    if (!yaGuardado) {
+      const previos = reportes.filter(function (r) {
+        return r.estado === 'VIGENTE' && r.datos.fecha === d.fecha && r.datos.turno === d.turno;
+      });
+      if (previos.length && modo !== 'sumar' && modo !== 'reemplazar') {
+        return { estado: 'existe', por: previos.map(function (r) { return r.datos.reporta; }) };
+      }
+      const t = totales_(d);
+      agregar_(hoja, [[d.id, new Date(), aFecha_(d.fecha), d.turno, seguro_(d.reporta), 'VIGENTE', t.granel,
+        t.bb['083'], t.bb['161'], t.st['083'], t.st['161'], t.gen, t.avance, t.personal,
+        seguro_(d.obs), JSON.stringify(d)]]);
+      if (modo === 'reemplazar') {
+        previos.forEach(function (r) {
+          hoja.getRange(r.fila, COL_REPORTES.indexOf('Estado') + 1).setValue('ANULADO');
+          anularDetalle_(ss, r.id);
+        });
+      }
+    }
+    // En un reintento, el detalle solo se escribe si faltaba.
+    const registro = ss.getSheetByName('Registro');
+    if (d.items.length && !(yaGuardado && filasDe_(registro, d.id).length)) agregar_(registro, detalle_(d));
+    SpreadsheetApp.flush();
+
+    // El dato ya está guardado: un fallo aquí no debe hacer que el operador reenvíe.
+    let pdf = true;
+    try {
+      reportes = leerReportes_();
+      escribirResumen_(reportes, cfg);
+      crearPdf_(d.fecha, reportes, cfg);
+    } catch (e) {
+      pdf = false;
+      console.error('Reporte ' + d.id + ' guardado, pero falló el resumen o el PDF: ' + e);
+    }
+    return { estado: 'ok', id: d.id, pdf: pdf };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ---------- Validación ---------- */
+
+function validarPin_(pin) {
+  const cache = CacheService.getScriptCache();
+  const fallos = Number(cache.get('fallos') || 0);
+  if (fallos >= 30) throw new Error('Demasiados intentos fallidos. Espera 10 minutos.');
+  const cfg = config_();
+  if (!cfg.pin || String(pin || '').trim() !== cfg.pin) {
+    cache.put('fallos', String(fallos + 1), 600);
+    throw new Error('PIN incorrecto.');
+  }
+  return cfg;
+}
+
+function validar_(b, cfg) {
+  if (!b || typeof b !== 'object') throw new Error('Reporte vacío.');
+  const d = {
+    id: String(b.id || ''), fecha: String(b.fecha || ''), turno: String(b.turno || ''),
+    reporta: String(b.reporta || '').trim().slice(0, 80), obs: String(b.obs || '').trim().slice(0, 500),
+    ubicacion: '', items: [], pesos: cfg.pesos
+  };
+  if (!/^[A-Za-z0-9-]{8,40}$/.test(d.id)) throw new Error('Identificador de envío inválido. Recarga la página.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.fecha) || fechaTexto_(aFecha_(d.fecha)) !== d.fecha) throw new Error('Fecha inválida.');
+  if (d.fecha > fechaTexto_(new Date())) throw new Error('La fecha no puede ser futura.');
+  if (d.fecha < fechaTexto_(new Date(Date.now() - cfg.dias * 864e5))) {
+    throw new Error('Solo se pueden reportar los últimos ' + cfg.dias + ' días.');
+  }
+  if (TURNOS.indexOf(d.turno) < 0) throw new Error('Selecciona el turno.');
+  if (Date.parse(d.fecha + 'T' + INICIO_TURNO[d.turno] + ':00-05:00') > Date.now()) {
+    throw new Error('El turno ' + d.turno + ' de esa fecha todavía no empieza. Revisa la fecha.');
+  }
+  if (d.reporta.length < 3) throw new Error('Escribe el nombre de quien reporta.');
+
+  const L = listas_();
+  const conceptos = { granel: L['Mangas'], bigbag: L['Cementos'], stock: L['Cementos'], personal: L['Frentes'],
+    gen: L['Causas de reproceso'], avance: ['Avance'] };
+  const subtipos = { bigbag: BOLSONES, stock: BOLSONES, personal: ROLES };
+  const vistos = {};
+  (Array.isArray(b.items) ? b.items : []).forEach(function (i) {
+    const s = String(i.s), c = String(i.c), p = String(i.p || ''), v = Number(i.v);
+    const sec = Object.prototype.hasOwnProperty.call(SECCIONES, s) ? SECCIONES[s] : null;
+    if (!sec || conceptos[s].indexOf(c) < 0 || (subtipos[s] || ['']).indexOf(p) < 0) {
+      throw new Error('Las opciones del formulario cambiaron. Recarga la página.');
+    }
+    const clave = [s, c, p].join('|');
+    if (vistos[clave]) throw new Error('Dato repetido: ' + c);
+    vistos[clave] = true;
+    if (!isFinite(v) || v < 0 || v > sec.max || (s !== 'granel' && v % 1 !== 0)) {
+      throw new Error('Valor inválido en ' + sec.nombre + ' - ' + c + '.');
+    }
+    if (v > 0) d.items.push({ s: s, c: c, p: p, v: Math.round(v * 100) / 100 });
+  });
+  if (d.items.some(function (i) { return i.s === 'stock'; })) {
+    d.ubicacion = String(b.ubicacion || '');
+    if (L['Ubicaciones'].indexOf(d.ubicacion) < 0) throw new Error('Selecciona la ubicación del stock.');
+  }
+  if (!d.items.length && !d.obs) throw new Error('No hay datos. Si no hubo movimiento, indícalo en Observaciones.');
+  return d;
+}
+
+/* ---------- Lectura y escritura ---------- */
+
+function libro_() {
+  return SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SS_ID'));
+}
+
+function config_() {
+  const m = {};
+  libro_().getSheetByName('Config').getDataRange().getValues().forEach(function (f) { m[f[0]] = f[1]; });
+  const num = function (v) { return Number(String(v).replace(',', '.')) || 0; };
+  return {
+    pin: String(m['PIN'] || '').trim(),
+    pesos: { '083': num(m['Peso bolsón 083 (TM)']), '161': num(m['Peso bolsón 161 (TM)']) },
+    saldo: num(m['Saldo inicial de reproceso']),
+    dias: num(m['Días hacia atrás permitidos']) || 7
+  };
+}
+
+function listas_() {
+  const v = libro_().getSheetByName('Listas').getDataRange().getValues();
+  const r = {};
+  Object.keys(LISTAS).forEach(function (t) {
+    const c = v[0].indexOf(t);
+    if (c < 0) throw new Error('Falta la columna "' + t + '" en la pestaña Listas.');
+    r[t] = v.slice(1).map(function (f) { return String(f[c]).trim(); })
+      .filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+  });
+  return r;
+}
+
+function leerReportes_() {
+  const v = libro_().getSheetByName('Reportes').getDataRange().getValues();
+  const cE = COL_REPORTES.indexOf('Estado'), cD = COL_REPORTES.length - 1;
+  const r = [];
+  for (let i = 1; i < v.length; i++) {
+    if (v[i][cD]) r.push({ fila: i + 1, id: String(v[i][0]), estado: v[i][cE], datos: JSON.parse(v[i][cD]) });
+  }
+  return r;
+}
+
+function detalle_(d) {
+  return d.items.map(function (i) {
+    const esBolson = i.s === 'bigbag' || i.s === 'stock';
+    const tm = i.s === 'granel' ? i.v : (esBolson && d.pesos[i.p] ? Math.round(i.v * d.pesos[i.p] * 100) / 100 : '');
+    return [d.id, aFecha_(d.fecha), d.turno, SECCIONES[i.s].nombre, seguro_(i.c), i.p,
+      i.s === 'stock' ? seguro_(d.ubicacion) : '', i.v, SECCIONES[i.s].unidad, tm, seguro_(d.reporta), 'VIGENTE'];
+  });
+}
+
+function filasDe_(hoja, id) {
+  return hoja.getRange(1, 1, hoja.getLastRow(), 1).createTextFinder(id).matchEntireCell(true).findAll();
+}
+
+function anularDetalle_(ss, id) {
+  filasDe_(ss.getSheetByName('Registro'), id).forEach(function (c) {
+    c.offset(0, COL_REGISTRO.length - 1).setValue('ANULADO');
+  });
+}
+
+function agregar_(hoja, filas) {
+  const inicio = hoja.getLastRow() + 1;
+  asegurarFilas_(hoja, inicio + filas.length);
+  hoja.getRange(inicio, 1, filas.length, filas[0].length).setValues(filas);
+}
+
+function asegurarFilas_(hoja, necesarias) {
+  const max = hoja.getMaxRows();
+  if (necesarias > max) hoja.insertRowsAfter(max, necesarias - max + 500);
+}
+
+function totales_(d) {
+  const t = { granel: 0, bb: { '083': 0, '161': 0 }, st: { '083': 0, '161': 0 }, gen: 0, avance: 0, personal: 0 };
+  d.items.forEach(function (i) {
+    if (i.s === 'bigbag') t.bb[i.p] += i.v;
+    else if (i.s === 'stock') t.st[i.p] += i.v;
+    else t[i.s] = Math.round((t[i.s] + i.v) * 100) / 100;
+  });
+  return t;
+}
+
+/** TM de big bag; vacío si falta el peso de un bolsón que sí tuvo despacho. */
+function tmBigBag_(n083, n161, pesos) {
+  if ((n083 && !pesos['083']) || (n161 && !pesos['161'])) return '';
+  return Math.round((n083 * pesos['083'] + n161 * pesos['161']) * 100) / 100;
+}
+
+function escribirResumen_(reportes, cfg) {
+  const dias = {};
+  reportes.forEach(function (r) {
+    if (r.estado !== 'VIGENTE') return;
+    const f = dias[r.datos.fecha] = dias[r.datos.fecha] || { turnos: {}, items: [] };
+    f.turnos[r.datos.turno] = true;
+    f.items = f.items.concat(r.datos.items);
+  });
+  let saldo = cfg.saldo;
+  const filas = Object.keys(dias).sort().map(function (k) {
+    const t = totales_(dias[k]);
+    saldo += t.gen - t.avance;
+    return [aFecha_(k), Object.keys(dias[k].turnos).sort().join(', '), t.granel, t.bb['083'], t.bb['161'],
+      t.st['083'], t.st['161'], t.bb['083'] + t.bb['161'], tmBigBag_(t.bb['083'], t.bb['161'], cfg.pesos),
+      tmBigBag_(t.st['083'], t.st['161'], cfg.pesos), t.gen, t.avance, saldo];
+  });
+  const hoja = libro_().getSheetByName('Resumen diario');
+  encabezar_(hoja, COL_RESUMEN);
+  if (hoja.getLastRow() > 1) hoja.getRange(2, 1, hoja.getLastRow() - 1, COL_RESUMEN.length).clearContent();
+  asegurarFilas_(hoja, filas.length + 2);
+  if (filas.length) hoja.getRange(2, 1, filas.length, COL_RESUMEN.length).setValues(filas);
+}
+
+/* ---------- PDF diario ---------- */
+
+/** Un PDF por fecha con los tres turnos; cada envío nuevo lo reemplaza. */
+function crearPdf_(fecha, reportes, cfg) {
+  const nombre = 'Reporte_' + fecha + '.pdf';
+  const raiz = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('CARPETA_ID'));
+  const mes = fecha.slice(0, 7);
+  const sub = raiz.getFoldersByName(mes);
+  const carpeta = sub.hasNext() ? sub.next() : raiz.createFolder(mes);
+  const delDia = reportes.filter(function (r) { return r.estado === 'VIGENTE' && r.datos.fecha === fecha; });
+  const viejos = [];
+  const it = carpeta.getFilesByName(nombre);
+  while (it.hasNext()) viejos.push(it.next());
+  if (delDia.length) {
+    const html = htmlPdf_(fecha, delDia.map(function (r) { return r.datos; }), cfg);
+    carpeta.createFile(Utilities.newBlob(html, 'text/html', 'r.html').getAs('application/pdf').setName(nombre));
+  }
+  viejos.forEach(function (f) { f.setTrashed(true); });
+}
+
+function htmlPdf_(fecha, datos, cfg) {
+  const L = listas_();
+  const suma = function (s, c, p, turno) {
+    let n = 0;
+    datos.forEach(function (d) {
+      if (turno && d.turno !== turno) return;
+      d.items.forEach(function (i) {
+        if (i.s === s && (c === null || i.c === c) && (p === null || i.p === p)) n += i.v;
+      });
+    });
+    return Math.round(n * 100) / 100;
+  };
+  // Lista vigente más cualquier concepto que ya se retiró pero aparece en los datos.
+  const conceptos = function (s, lista) {
+    const r = lista.slice();
+    datos.forEach(function (d) { d.items.forEach(function (i) { if (i.s === s && r.indexOf(i.c) < 0) r.push(i.c); }); });
+    return r;
+  };
+  const n = function (v) { return v ? String(v) : '-'; };
+  const th = function (a, cs) { return '<th' + (cs ? ' colspan="' + cs + '"' : '') + '>' + a + '</th>'; };
+  const fila = function (nombre, vals, total) {
+    return '<tr' + (total ? ' class="t"' : '') + '><td class="n">' + esc_(nombre) + '</td>' +
+      vals.map(function (v) { return '<td>' + n(v) + '</td>'; }).join('') + '</tr>';
+  };
+  const simple = function (titulo, s, lista) {
+    const vals = function (c) { return TURNOS.concat(['']).map(function (t) { return suma(s, c, null, t); }); };
+    return '<h2>' + titulo + '</h2><table class="g"><tr><th class="n">Concepto</th>' +
+      TURNOS.map(function (t) { return th('Turno ' + t); }).join('') + th('Total') + '</tr>' +
+      conceptos(s, lista).map(function (c) { return fila(c, vals(c)); }).join('') +
+      (s === 'avance' ? '' : fila('Total', vals(null), true)) + '</table>';
+  };
+  const doble = function (titulo, s, lista, subs, abrev) {
+    const vals = function (c) {
+      const r = [];
+      TURNOS.concat(['']).forEach(function (t) { subs.forEach(function (p) { r.push(suma(s, c, p, t)); }); });
+      return r;
+    };
+    return '<h2>' + titulo + '</h2><table class="g"><tr><th class="n" rowspan="2">Concepto</th>' +
+      TURNOS.map(function (t) { return th('Turno ' + t, subs.length); }).join('') + th('Total', subs.length) + '</tr><tr>' +
+      TURNOS.concat(['']).map(function () { return abrev.map(function (a) { return th(a); }).join(''); }).join('') + '</tr>' +
+      conceptos(s, lista).map(function (c) { return fila(c, vals(c)); }).join('') + fila('Total', vals(null), true) + '</table>';
+  };
+  const n083 = suma('bigbag', null, '083');
+  const n161 = suma('bigbag', null, '161');
+  const tm = tmBigBag_(n083, n161, cfg.pesos);
+  const kpi = function (t, v) { return '<td class="k"><b>' + v + '</b><br>' + t + '</td>'; };
+  const ubic = datos.map(function (d) { return d.ubicacion; })
+    .filter(function (u, i, a) { return u && a.indexOf(u) === i; }).join(', ');
+  const faltan = TURNOS.filter(function (t) { return !datos.some(function (d) { return d.turno === t; }); });
+
+  return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
+    '@page{size:A4;margin:9mm}body{font-family:Arial,sans-serif;font-size:8pt;color:#2f2d30;margin:0}' +
+    'table{width:100%;border-collapse:collapse}h1{font-size:14pt;margin:8px 0 2px}' +
+    'h2{font-size:10pt;margin:8px 0 2px;page-break-after:avoid}table.g th{color:#2f2d30;border-bottom:2px solid #2f2d30;font-size:7.5pt;padding:2px}' +
+    'table.g td{border-bottom:1px solid #d9d9dc;text-align:center;padding:2px}' +
+    'table.g .n{text-align:left;width:24%}tr.t td{font-weight:bold;background:#f1f1f3}' +
+    '.k{border:1px solid #d9d9dc;text-align:center;padding:6px;font-size:7.5pt;width:16%}.k b{font-size:14pt}' +
+    '</style></head><body><table><tr><td><img src="' + LOGO_PACASMAYO + '" width="150"></td>' +
+    '<td style="text-align:right"><img src="' + LOGO_MANPOWER + '" width="64"></td></tr></table>' +
+    '<h1>Reporte diario de despachos y reprocesos</h1><p>Fecha: <b>' + fecha.split('-').reverse().join('/') + '</b>' +
+    (faltan.length ? ' &nbsp; Turnos sin reporte: <b>' + faltan.join(', ') + '</b>' : '') + '</p>' +
+    '<table><tr>' + kpi('TM granel / bombona', suma('granel', null, null)) + kpi('Big bags despachados', n083 + n161) +
+    kpi('TM en big bag (aprox.)', tm === '' ? 'Falta peso' : tm) +
+    kpi('Big bags a stock APT', suma('stock', null, null)) + kpi('Reproceso generado', suma('gen', null, null)) +
+    kpi('Reproceso avanzado', suma('avance', null, null)) + '</tr></table>' +
+    simple('Granel / Bombona (TM)', 'granel', L['Mangas']) +
+    doble('Despacho Big Bag (bolsones)', 'bigbag', L['Cementos'], BOLSONES, BOLSONES) +
+    doble('Despacho Big Bag Stock (bolsones)' + (ubic ? ' - Ubicación: ' + esc_(ubic) : ''), 'stock', L['Cementos'], BOLSONES, BOLSONES) +
+    simple('Generación de reprocesos (bolsones)', 'gen', L['Causas de reproceso']) +
+    simple('Avance de reproceso (bolsones)', 'avance', ['Avance']) +
+    doble('Personal', 'personal', L['Frentes'], ROLES, ['Oper.', 'Ayud.', 'Ay. bomb.']) +
+    '<h2>Reportado por</h2><table class="g">' + datos.slice().sort(function (a, b) { return a.turno < b.turno ? -1 : 1; })
+      .map(function (d) {
+        return '<tr><td style="width:12%">Turno ' + d.turno + '</td><td class="n">' + esc_(d.reporta) +
+          '</td><td style="text-align:left">' + (esc_(d.obs) || '-') + '</td></tr>';
+      }).join('') + '</table></body></html>';
+}
+
+/* ---------- Utilitarios ---------- */
+
+function aFecha_(s) { return Utilities.parseDate(s, TZ, 'yyyy-MM-dd'); }
+function fechaTexto_(d) { return Utilities.formatDate(d, TZ, 'yyyy-MM-dd'); }
+/** Evita que un texto escrito por el usuario se ejecute como fórmula en la hoja. */
+function seguro_(s) { return /^[=+\-@']/.test(s) ? "'" + s : s; }
+function esc_(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+function encabezar_(hoja, titulos) {
+  hoja.getRange(1, 1, 1, titulos.length).setValues([titulos])
+    .setFontWeight('bold').setBackground('#383639').setFontColor('#ffffff');
+  hoja.setFrozenRows(1);
+}
