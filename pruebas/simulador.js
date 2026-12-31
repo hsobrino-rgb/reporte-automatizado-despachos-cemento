@@ -3,34 +3,8 @@ const fs=require('fs'),vm=require('vm'),assert=require('assert'),{chromium}=requ
 const D=__dirname+'/../',T=fs.mkdtempSync(require('os').tmpdir()+'/reporte-')+'/';
 process.env.TZ='America/Lima';
 const RD=Date;let AHORA=RD.parse('2027-01-05T17:00:00-05:00');Date=class extends RD{constructor(...a){a.length?super(...a):super(AHORA)}static now(){return AHORA}};
-class Sheet{constructor(n){this.n=n;this.d=[];this.max=1000}
- setName(n){this.n=n;return this} getName(){return this.n} getLastRow(){let l=this.d.length;while(l&&!(this.d[l-1]||[]).some(x=>x!==''&&x!==undefined))l--;return l}
- getMaxRows(){return this.max} insertRowsAfter(a,k){this.max+=k} hideColumns(){} setFrozenRows(){}
- getDataRange(){return this.getRange(1,1,this.getLastRow(),Math.max(...this.d.map(r=>r.length)))}
- getRange(r,c,h=1,w=1){const s=this;if(typeof r==='string'){const m=/^([A-Z])(\d+)/.exec(r);c=m[1].charCodeAt(0)-64;r=+m[2]}
-  assert(r+h-1<=s.max,'fuera de rango');assert(h>0&&w>0,'rango vacio');
-  const R={setNumberFormat:()=>R,setFontWeight:()=>R,setBackground:()=>R,setFontColor:()=>R,
-  getValues:()=>Array.from({length:h},(_,i)=>Array.from({length:w},(_,j)=>{const v=(s.d[r-1+i]||[])[c-1+j];return v===undefined?'':v})),
-  setValues(v){assert.equal(v.length,h);v.forEach((f,i)=>{assert.equal(f.length,w);f.forEach((x,j)=>{assert(x!==undefined&&!Number.isNaN(x));assert(!/^=/.test(x),'formula');(s.d[r-1+i]=s.d[r-1+i]||[])[c-1+j]=typeof x==='string'?x.replace(/^'/,''):x})});return R},
-  setValue:v=>R.setValues([[v]]),clearContent(){R.setValues(Array.from({length:h},()=>Array(w).fill('')))},
-  offset:(a,b)=>s.getRange(r+a,c+b),
-  createTextFinder:t=>({matchEntireCell:()=>({findAll:()=>{const o=[];for(let i=0;i<h;i++)if(String((s.d[r-1+i]||[])[c-1])===t)o.push(s.getRange(r+i,c));return o}})})};return R}}
-const sheets=[new Sheet('Hoja 1')];
-const ss={getId:()=>'S',getUrl:()=>'u',setSpreadsheetTimeZone(){},getSheets:()=>sheets,insertSheet(n){const s=new Sheet(n);sheets.push(s);return s},getSheetByName:n=>sheets.find(s=>s.n===n)};
-const props={},cache={};let pdfFail=false;
-const iter=a=>{let i=0;return{hasNext:()=>i<a.length,next:()=>a[i++]}};
-class Folder{constructor(){this.f=[];this.s={}}getUrl(){return'u'}getId(){return'F'}getFoldersByName(n){return iter(this.s[n]?[this.s[n]]:[])}createFolder(n){return this.s[n]=new Folder()}
- getFilesByName(n){return iter(this.f.filter(x=>x.n===n&&!x.t))}createFile(b){this.f.push({n:b.n,html:b.html,setTrashed(){this.t=true}})}}
-const root=new Folder();
-const fmt=(d)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima'}).format(d);
-const ctx={Date,console:{error:m=>console.log('  [log]',m)},Logger:{log(){}},
- PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k],setProperties:o=>Object.assign(props,o)})},
- CacheService:{getScriptCache:()=>({get:k=>cache[k]||null,put:(k,v)=>cache[k]=v})},
- LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
- SpreadsheetApp:{create:()=>ss,openById:()=>ss,flush(){}},
- DriveApp:{createFolder:()=>root,getFolderById:()=>root,getFileById:()=>({moveTo(){}})},
- Utilities:{formatDate:fmt,parseDate:s=>{const[y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)},
-  newBlob:h=>({getAs(){if(pdfFail)throw Error('pdf');return{html:h,setName(n){this.n=n;return this}}}})}};
+const G=require('./google_simulado.js')(Date,m=>console.log('  [log]',m)),{ctx,ss,root}=G;
+const fmt=d=>ctx.Utilities.formatDate(d);
 vm.createContext(ctx);for(const f of['Codigo.gs','Logos.gs'])vm.runInContext(fs.readFileSync(D+f,'utf8'),ctx);
 const run=(f,...a)=>JSON.parse(JSON.stringify(vm.runInContext(f,ctx)(...a)??null));
 const S=n=>ss.getSheetByName(n).d;
@@ -49,7 +23,7 @@ let z=S('Resumen diario')[1];assert.deepEqual(z.slice(1),['A',0,0,0,0,4,0,0,6,8,
 run('enviarReporte',pin,R({fecha:dia(-1),items:[{s:'bigbag',c:'GU',p:'083',v:7}]}),'reemplazar');
 z=S('Resumen diario')[1];assert.deepEqual(z.slice(1),['A',0,7,0,0,0,7,10.85,0,0,0,0]);
 assert.deepEqual(S('Registro').slice(1).map(r=>r[11]),['ANULADO','ANULADO','ANULADO','VIGENTE']);
-pdfFail=true;let q=run('enviarReporte',pin,R({fecha:dia(-2)}),'');assert.equal(q.pdf,false);pdfFail=false;
+G.pdfFalla=true;let q=run('enviarReporte',pin,R({fecha:dia(-2)}),'');assert.equal(q.pdf,false);G.pdfFalla=false;
 run('rehacerReportes');bad(/no empieza/,pin,R({turno:'C'}),'');
 console.log('servidor OK');
 (async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:390,height:844},deviceScaleFactor:2});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>m.type()==='error'&&errs.push(m.text()));

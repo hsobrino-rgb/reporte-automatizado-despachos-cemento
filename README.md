@@ -6,7 +6,8 @@ genera un PDF diario en Google Drive.
 
 - `Codigo.gs`, `Logos.gs`, `Pagina.html`: el proyecto de Apps Script.
 - `INSTALACION.md`: instalación y uso.
-- `ejemplos/`: vista del formulario y PDF con datos ficticios.
+- `Instalador_un_solo_archivo.gs`: lo mismo en un solo archivo para pegar. Lo genera `node construir.js`.
+- `ejemplos/`: demo que funciona sin Google, vista del formulario y PDF con datos ficticios.
 - `pruebas/simulador.js`: prueba automática fuera de Google.
 
 El PIN de acceso se genera al instalar y vive en la hoja de Google. No lo guardes en este repositorio.

@@ -1,11 +1,8 @@
-# Instalación (unos pasos, una sola vez)
+# Instalación (una sola vez)
 
 1. Con tu cuenta de Pacasmayo abre https://script.google.com y crea un **Nuevo proyecto**. Nómbralo "Reporte de Despachos".
 2. En **Configuración del proyecto**, pon la zona horaria en **Lima (GMT-05:00)**.
-3. En el editor crea estos tres archivos y pega el contenido de cada uno (borra antes lo que traigan):
-   - Secuencia de comandos `Codigo` <- Codigo.gs
-   - Secuencia de comandos `Logos` <- Logos.gs
-   - HTML `Pagina` <- Pagina.html (el nombre debe ser exacto, con P mayúscula)
+3. Borra lo que trae `Código.gs`, pega **todo** el contenido de `Instalador_un_solo_archivo.gs` y guarda.
 4. Elige la función **configurar** y pulsa **Ejecutar**. Acepta los permisos.
    El registro de ejecución muestra la carpeta de Drive, la hoja de registro y el **PIN**.
 5. Abre la hoja, pestaña **Config**. El **Peso bolsón 083 (TM)** viene en 1,55 (punto medio de 1,4 a 1,7);
@@ -28,6 +25,7 @@ No hace falta compartirles la hoja ni la carpeta.
 - PIN, pesos, saldo inicial y días permitidos: pestaña **Config**.
 - Para anular un envío: escribe ANULADO en la columna Estado de **Reportes** y ejecuta `rehacerReportes`.
   Anúlalo también en **Registro** si usas esa pestaña para tablas dinámicas.
-- Si cambias el código: Implementar > Gestionar implementaciones > Editar > Nueva versión (conserva el enlace).
+- Para editar el código usa `Codigo.gs`, `Logos.gs` y `Pagina.html`, ejecuta `node construir.js` y vuelve a pegar el instalador.
+- Después de pegar código nuevo: Implementar > Gestionar implementaciones > Editar > Nueva versión (conserva el enlace).
 
 Si no aparece "Cualquier usuario", el administrador de Google Workspace lo tiene bloqueado: pídele habilitarlo.
