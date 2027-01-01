@@ -5,8 +5,7 @@
 3. Borra lo que trae `Código.gs`, pega **todo** el contenido de `Instalador_un_solo_archivo.gs` y guarda.
 4. Elige la función **configurar** y pulsa **Ejecutar**. Acepta los permisos.
    El registro de ejecución muestra la carpeta de Drive, la hoja de registro y el **PIN**.
-5. Abre la hoja, pestaña **Config**. El **Peso bolsón 083 (TM)** viene en 1,55 (punto medio de 1,4 a 1,7);
-   cámbialo por el promedio real de balanza cuando lo tengas.
+5. Abre la hoja, pestaña **Config**, y pon en **Saldo inicial de reproceso** los bolsones pendientes de reprocesar hoy.
 6. **Implementar > Nueva implementación > Aplicación web**
    - Ejecutar como: **Yo**
    - Quién tiene acceso: **Cualquier usuario**

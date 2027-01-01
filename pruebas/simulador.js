@@ -54,6 +54,11 @@ assert.throws(()=>run('adjuntarFoto','0',r.id,{}),/PIN/);assert.throws(()=>run('
 run('terminarFotos',pin,r.id);assert.deepEqual(S('Resumen diario').find(f=>+f[0]===+new Date(dia(-3)+'T00:00:00-05:00')).slice(-4,-2),[1,3]);
 // instalación anterior sin la columna ni la pestaña nuevas
 const L=S('Listas');L.forEach(f=>f.length=5);L[1][0]='Cemento editado';ss.quitar('Fotos');run('configurar');assert.equal(S('Listas')[0][5],'Frentes de limpieza');assert.equal(S('Listas')[3][5],fr);assert.equal(S('Listas')[1][0],'Cemento editado');S('Listas')[1][0]='I';run('configurar');assert.equal(S('Listas')[0].length,6);}
+{// carpeta y hoja preparadas de antemano: se reutilizan y conservan sus datos
+const P=require('./google_simulado.js')(Date,()=>{});P.carpetas.push(P.root);P.root.f.push({n:'Registro - Reporte de Despachos Manpower',isTrashed:()=>false,getId:()=>'S'});
+P.ss.getSheets()[0].setName('Config').d=[['Parámetro','Valor','Nota'],['PIN','',''],['Peso bolsón 083 (TM)',1.6,'']];
+vm.createContext(P.ctx);vm.runInContext(fs.readFileSync(D+'Codigo.gs','utf8')+';configurar();configurar();',P.ctx);
+const c=P.ss.getSheetByName('Config').d;assert.equal(P.creadas,undefined);assert.match(c[1][1],/^\d{6}$/);assert.equal(c[2][1],1.6);assert.equal(c.length,6);assert.equal(P.ss.getSheets().length,7);assert.equal(P.ss.getSheetByName('Listas').d[0].length,6);}
 console.log('servidor OK');
 let falla=0;
 (async()=>{const b=await chromium.launch();const p=await b.newPage({viewport:{width:390,height:844},deviceScaleFactor:2});const errs=[];p.on('pageerror',e=>errs.push(e.message));p.on('console',m=>m.type()==='error'&&errs.push(m.text()));

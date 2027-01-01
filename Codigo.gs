@@ -21,6 +21,13 @@ const LISTAS = {
   'Frentes de limpieza': ['Frente mangas', 'Frente silo metálico', 'Frente silo 6 / 7', 'Frente APT']
 };
 const FOTOS_POR_FRENTE = 3;
+const PARAMETROS = [
+  ['PIN', '', 'Clave que usan los operadores para entrar. Cámbiala cuando rote el personal.'],
+  ['Peso bolsón 083 (TM)', 1.55, 'Peso promedio.'],
+  ['Peso bolsón 161 (TM)', 1.5, ''],
+  ['Saldo inicial de reproceso', 0, 'Bolsones pendientes de reproceso al iniciar el sistema.'],
+  ['Días hacia atrás permitidos', 7, 'Antigüedad máxima de la fecha que se puede reportar.']
+];
 const SECCIONES = {
   granel:   { nombre: 'Granel / Bombona',        unidad: 'TM',       max: 5000 },
   bigbag:   { nombre: 'Producción Big Bag',      unidad: 'bolsones', max: 2000 },
@@ -46,67 +53,72 @@ const COL_FOTOS = ['ID foto', 'ID reporte', 'Fecha', 'Turno', 'Frente', 'Enlace'
 
 /* ---------- Instalación ---------- */
 
+/** Se puede ejecutar más de una vez: usa la carpeta y la hoja que ya existan y solo agrega lo que falte. */
 function configurar() {
   const props = PropertiesService.getScriptProperties();
+  const nombreHoja = 'Registro - ' + NOMBRE;
+  let ss;
   if (props.getProperty('SS_ID')) {
-    completarEstructura_(libro_());
-    Logger.log('Ya estaba configurado; se agregó lo que faltaba. Registro: ' + libro_().getUrl());
-    return;
+    ss = libro_();
+  } else {
+    const carpeta = primero_(DriveApp.getFoldersByName(NOMBRE)) || DriveApp.createFolder(NOMBRE);
+    const archivo = primero_(carpeta.getFilesByName(nombreHoja));
+    if (archivo) {
+      ss = SpreadsheetApp.openById(archivo.getId());
+    } else {
+      ss = SpreadsheetApp.create(nombreHoja);
+      DriveApp.getFileById(ss.getId()).moveTo(carpeta);
+      ss.getSheets()[0].setName('Resumen diario');
+    }
+    props.setProperties({ SS_ID: ss.getId(), CARPETA_ID: carpeta.getId() });
   }
-  const carpeta = DriveApp.createFolder(NOMBRE);
-  const ss = SpreadsheetApp.create('Registro - ' + NOMBRE);
   ss.setSpreadsheetTimeZone(TZ);
-  DriveApp.getFileById(ss.getId()).moveTo(carpeta);
-
-  const resumen = ss.getSheets()[0].setName('Resumen diario');
-  encabezar_(resumen, COL_RESUMEN);
-  resumen.getRange('A2:A').setNumberFormat('dd/mm/yyyy');
-
-  const reportes = ss.insertSheet('Reportes');
-  encabezar_(reportes, COL_REPORTES);
-  reportes.getRange('B2:B').setNumberFormat('dd/mm/yyyy hh:mm');
-  reportes.getRange('C2:C').setNumberFormat('dd/mm/yyyy');
-  reportes.hideColumns(COL_REPORTES.length);
-
-  const registro = ss.insertSheet('Registro');
-  encabezar_(registro, COL_REGISTRO);
-  registro.getRange('B2:B').setNumberFormat('dd/mm/yyyy');
-  registro.getRange('F2:F').setNumberFormat('@');
-
-  const listas = ss.insertSheet('Listas');
-  encabezar_(listas, ['Cementos']);
   completarEstructura_(ss);
-
-  const pin = String(100000 + Math.floor(Math.random() * 900000));
-  const config = ss.insertSheet('Config');
-  encabezar_(config, ['Parámetro', 'Valor', 'Nota']);
-  config.getRange('B2').setNumberFormat('@');
-  config.getRange(2, 1, 5, 3).setValues([
-    ['PIN', pin, 'Clave que usan los operadores para entrar. Cámbiala cuando rote el personal.'],
-    ['Peso bolsón 083 (TM)', 1.55, 'Punto medio de 1,4 a 1,7 TM. Reemplázalo por el promedio real de balanza.'],
-    ['Peso bolsón 161 (TM)', 1.5, ''],
-    ['Saldo inicial de reproceso', 0, 'Bolsones pendientes de reproceso al iniciar el sistema.'],
-    ['Días hacia atrás permitidos', 7, 'Antigüedad máxima de la fecha que se puede reportar.']
-  ]);
-
-  props.setProperties({ SS_ID: ss.getId(), CARPETA_ID: carpeta.getId() });
-  Logger.log('LISTO\nCarpeta: ' + carpeta.getUrl() + '\nRegistro: ' + ss.getUrl() + '\nPIN: ' + pin);
+  Logger.log('LISTO\nCarpeta: ' + DriveApp.getFolderById(props.getProperty('CARPETA_ID')).getUrl() +
+    '\nRegistro: ' + ss.getUrl() + '\nPIN: ' + config_().pin);
 }
 
-/** Agrega las columnas de Listas y la pestaña Fotos que falten, sin tocar lo existente. */
+function primero_(it) {
+  while (it.hasNext()) { const x = it.next(); if (!x.isTrashed()) return x; }
+  return null;
+}
+
+/** Crea pestañas, columnas de Listas y parámetros de Config que falten, sin tocar lo existente. */
 function completarEstructura_(ss) {
-  const listas = ss.getSheetByName('Listas');
+  const asegurar = function (nombre, titulos, formatos) {
+    const hoja = ss.getSheetByName(nombre) || ss.insertSheet(nombre);
+    if (hoja.getLastRow() > 0) return hoja;
+    encabezar_(hoja, titulos);
+    Object.keys(formatos).forEach(function (r) { hoja.getRange(r).setNumberFormat(formatos[r]); });
+    return hoja;
+  };
+  const F = 'dd/mm/yyyy';
+  asegurar('Resumen diario', COL_RESUMEN, { 'A2:A': F });
+  asegurar('Por turno', COL_TURNOS, { 'A2:A': F });
+  const habiaReportes = ss.getSheetByName('Reportes');
+  const reportes = asegurar('Reportes', COL_REPORTES, { 'B2:B': F + ' hh:mm', 'C2:C': F });
+  if (!habiaReportes) reportes.hideColumns(COL_REPORTES.length);
+  asegurar('Registro', COL_REGISTRO, { 'B2:B': F, 'F2:F': '@' });
+  asegurar('Fotos', COL_FOTOS, { 'C2:C': F });
+
+  const listas = asegurar('Listas', Object.keys(LISTAS), {});
   let titulos = listas.getDataRange().getValues()[0].filter(String);
+  const recien = listas.getLastRow() === 1;
   Object.keys(LISTAS).forEach(function (t) {
     let c = titulos.indexOf(t);
+    if (c >= 0 && !recien) return;
     if (c < 0) { titulos = titulos.concat(t); c = titulos.length - 1; encabezar_(listas, titulos); }
-    else if (listas.getLastRow() > 1) return;
     listas.getRange(2, c + 1, LISTAS[t].length, 1).setValues(LISTAS[t].map(function (v) { return [v]; }));
   });
-  if (!ss.getSheetByName('Fotos')) {
-    const fotos = ss.insertSheet('Fotos');
-    encabezar_(fotos, COL_FOTOS);
-    fotos.getRange('C2:C').setNumberFormat('dd/mm/yyyy');
+
+  const config = asegurar('Config', ['Parámetro', 'Valor', 'Nota'], {});
+  const actuales = config.getDataRange().getValues().map(function (f) { return f[0]; });
+  const faltan = PARAMETROS.filter(function (p) { return actuales.indexOf(p[0]) < 0; });
+  if (faltan.length) agregar_(config, faltan);
+  const filaPin = config.getDataRange().getValues().map(function (f) { return f[0]; }).indexOf('PIN') + 1;
+  const celdaPin = config.getRange(filaPin, 2);
+  if (String(celdaPin.getValues()[0][0]).trim() === '') {
+    celdaPin.setNumberFormat('@').setValue(String(100000 + Math.floor(Math.random() * 900000)));
   }
 }
 

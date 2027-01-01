@@ -1,7 +1,7 @@
 // Imitación mínima de los servicios de Google Apps Script. La usan simulador.js y la demo.
 function crearGoogle(Date, registrar) {
 const assert=(c,m)=>{if(!c)throw Error('Simulador: '+(m||'condición no cumplida'))};assert.equal=(a,b)=>assert(a===b,a+' != '+b);
-const G={pdfFalla:false};
+const G={pdfFalla:false,carpetas:[]};
 class Sheet{constructor(n){this.n=n;this.d=[];this.max=1000}
  setName(n){this.n=n;return this} getName(){return this.n} getLastRow(){let l=this.d.length;while(l&&!(this.d[l-1]||[]).some(x=>x!==''&&x!==undefined))l--;return l}
  getMaxRows(){return this.max} insertRowsAfter(a,k){this.max+=k} hideColumns(){} setFrozenRows(){}
@@ -19,16 +19,16 @@ const ss={quitar:n=>sheets.splice(sheets.findIndex(s=>s.n===n),1),getId:()=>'S',
 const props={},cache={};
 const iter=a=>{let i=0;return{hasNext:()=>i<a.length,next:()=>a[i++]}};
 const archivos={};
-class Folder{constructor(){this.f=[];this.s={}}getUrl(){return'u'}getId(){return'F'}getFoldersByName(n){return iter(this.s[n]?[this.s[n]]:[])}createFolder(n){return this.s[n]=new Folder()}
- getFilesByName(n){return iter(this.f.filter(x=>x.n===n&&!x.t))}createFile(b){const a={n:b.n,html:b.html,getId:()=>a.id,getUrl:()=>'https://drive.google.com/file/d/'+a.id,getBlob:()=>({getBytes:()=>b.bytes}),setTrashed(){this.t=true}};a.id='archivo'+Object.keys(archivos).length;archivos[a.id]=a;this.f.push(a);return a}}
+class Folder{constructor(){this.f=[];this.s={}}getUrl(){return'u'}isTrashed(){return false}getId(){return'F'}getFoldersByName(n){return iter(this.s[n]?[this.s[n]]:[])}createFolder(n){return this.s[n]=new Folder()}
+ getFilesByName(n){return iter(this.f.filter(x=>x.n===n&&!x.t))}createFile(b){const a={isTrashed(){return !!this.t},n:b.n,html:b.html,getId:()=>a.id,getUrl:()=>'https://drive.google.com/file/d/'+a.id,getBlob:()=>({getBytes:()=>b.bytes}),setTrashed(){this.t=true}};a.id='archivo'+Object.keys(archivos).length;archivos[a.id]=a;this.f.push(a);return a}}
 const root=new Folder();
 const fmt=(d)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima'}).format(d);
 const ctx={Date,console:{error:m=>registrar(m)},Logger:{log(){}},
  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k],setProperties:o=>Object.assign(props,o)})},
  CacheService:{getScriptCache:()=>({get:k=>cache[k]||null,put:(k,v)=>cache[k]=v})},
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
- SpreadsheetApp:{create:()=>ss,openById:()=>ss,flush(){}},
- DriveApp:{createFolder:()=>root,getFolderById:()=>root,getFileById:i=>archivos[i]||{moveTo(){}}},
+ SpreadsheetApp:{create:()=>{G.creadas=(G.creadas||0)+1;return ss},openById:()=>ss,flush(){}},
+ DriveApp:{createFolder:()=>{G.carpetas.push(root);return root},getFoldersByName:()=>iter(G.carpetas),getFolderById:()=>root,getFileById:i=>archivos[i]||{moveTo(){}}},
  Utilities:{formatDate:fmt,parseDate:s=>{const[y,m,d]=s.split('-').map(Number);return new Date(Date.UTC(y,m-1,d,5))},
   base64Decode:s=>Array.from(atob(s),c=>c.charCodeAt(0)<<24>>24),base64Encode:b=>btoa(Array.from(b,x=>String.fromCharCode(x&255)).join('')),
   newBlob:(h,tipo,n)=>({n,bytes:h,getAs(){if(G.pdfFalla)throw Error('pdf');return{html:h,setName(n){this.n=n;return this}}}})}};
