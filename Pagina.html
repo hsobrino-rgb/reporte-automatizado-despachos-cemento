@@ -201,9 +201,9 @@ function armar() {
   $('secciones').replaceChildren(
     sec('Granel / Bombona', 'Toneladas despachadas por manga.', tabla('granel', L['Mangas'], null, ['Toneladas'])),
     sec('Producción Big Bag', 'Bolsones producidos en este turno, por tipo de cemento.', tabla('bigbag', L['Cementos'], base.bolsones, bol)),
-    sec('Stock Big Bag', 'Bolsones que quedan de turnos anteriores. Cuéntalos en el almacén y no incluyas los producidos en este turno.',
+    sec('Stock Big Bag', 'Bolsones que había en el almacén al empezar tu turno, antes de producir. Con este conteo se calcula el despacho.',
       crear('label', { className: 'c', htmlFor: 'ubicacion', textContent: 'Ubicación' }), ubi, tabla('stock', L['Cementos'], base.bolsones, bol),
-      crear('label', { className: 'hecho', style: 'margin-top:10px' }, crear('input', { type: 'checkbox', id: 'sinStock' }), 'Conté y no queda stock')),
+      crear('label', { className: 'hecho', style: 'margin-top:10px' }, crear('input', { type: 'checkbox', id: 'sinStock' }), 'Conté y no había stock')),
     sec('Generación de reprocesos', 'Bolsones que pasaron a reproceso en el turno, según la causa.', tabla('gen', L['Causas de reproceso'], null, ['Bolsones'])),
     sec('Avance de reproceso', 'Bolsones ya reprocesados en el turno.', tabla('avance', ['Avance'])),
     sec('Personal', 'Número de personas por frente.', tabla('personal', L['Frentes'], base.roles, base.roles)),
@@ -261,7 +261,7 @@ $('form').onsubmit = e => {
   if (mal) return error(mal.dataset.s === 'granel' ? 'Usa solo números, con máximo 2 decimales y sin separador de miles.' : 'Usa solo números enteros.', mal);
   const items = campos().map(i => ({ s: i.dataset.s, c: i.dataset.c, p: i.dataset.p, v: valor(i) })).filter(i => i.v > 0);
   const sinStock = $('sinStock').checked;
-  if (sinStock && items.some(i => i.s === 'stock')) return error('Marcaste que no queda stock, pero hay cantidades en esa sección.', $('sinStock'));
+  if (sinStock && items.some(i => i.s === 'stock')) return error('Marcaste que no había stock, pero hay cantidades en esa sección.', $('sinStock'));
   if (!items.length && !sinStock && !$('obs').value.trim()) return error('No hay datos. Si no hubo movimiento, indícalo en Observaciones.', $('obs'));
   error('');
   revisar({ id: envioId, fecha: f, turno: turno(), reporta: $('reporta').value, obs: $('obs').value, ubicacion: $('ubicacion').value, sinStock, items });
@@ -278,7 +278,7 @@ function revisar(d) {
   const tot = (s, p) => Math.round(d.items.filter(i => i.s === s && (!p || i.p === p)).reduce((a, i) => a + i.v, 0) * 100) / 100;
   const filas = [['Fecha y turno', fechaPe(d.fecha) + ' - ' + d.turno], ['Granel / Bombona', tot('granel') + ' TM'],
     ['Producción 083', tot('bigbag', '083')], ['Producción 161', tot('bigbag', '161')],
-    ...(d.sinStock || tot('stock') ? [['Stock 083', tot('stock', '083')], ['Stock 161', tot('stock', '161')]] : [['Stock', 'Sin conteo']]),
+    ...(d.sinStock || tot('stock') ? [['Stock inicial 083', tot('stock', '083')], ['Stock inicial 161', tot('stock', '161')]] : [['Stock inicial', 'Sin conteo']]),
     ['Reproceso generado', tot('gen')], ['Reproceso avanzado', tot('avance')], ['Personal', tot('personal')],
     ['Orden y limpieza', tot('orden') + (tot('orden') === 1 ? ' frente, ' : ' frentes, ') + fotos.length + (fotos.length === 1 ? ' foto' : ' fotos')]];
   dialogo('Confirma los totales', [crear('dl', {}, ...filas.flatMap(([a, b]) => [crear('dt', { textContent: a }), crear('dd', { textContent: b })]))],

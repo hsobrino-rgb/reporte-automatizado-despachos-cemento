@@ -19,9 +19,9 @@ assert.equal(run('enviarReporte',pin,a,'').estado,'ok');assert.equal(run('enviar
 assert.equal(S('Registro').length,3);assert.equal(S('Reportes').length,2);
 assert.equal(run('enviarReporte',pin,R({fecha:dia(-1)}),'').estado,'existe');
 assert.equal(run('enviarReporte',pin,R({fecha:dia(-1),items:[{s:'avance',c:'Avance',v:3}]}),'sumar').estado,'ok');
-let z=S('Resumen diario')[1];assert.deepEqual(z.slice(1),['A',0,0,0,0,4,0,0,6,8,3,5,0,0]);
+let z=S('Resumen diario')[1];assert.deepEqual(z.slice(1,15),['A',0,0,0,0,4,0,0,6,8,3,5,0,0]);
 run('enviarReporte',pin,R({fecha:dia(-1),items:[{s:'bigbag',c:'GU',p:'083',v:7}]}),'reemplazar');
-z=S('Resumen diario')[1];assert.deepEqual(z.slice(1),['A',0,7,0,'','',7,10.85,'',0,0,0,0,0]);
+z=S('Resumen diario')[1];assert.deepEqual(z.slice(1,15),['A',0,7,0,'','',7,10.85,'',0,0,0,0,0]);
 assert.deepEqual(S('Registro').slice(1).map(r=>r[11]),['ANULADO','ANULADO','ANULADO','VIGENTE']);
 G.pdfFalla=true;let q=run('enviarReporte',pin,R({fecha:dia(-2)}),'');assert.equal(q.pdf,false);G.pdfFalla=false;
 run('rehacerReportes');bad(/no empieza/,pin,R({turno:'C'}),'');
@@ -33,14 +33,25 @@ run('enviarReporte',pin,R({fecha:f,turno:'C',items:[pr(3)]}),'');assert.equal(fi
 run('enviarReporte',pin,R({fecha:f,turno:'B',items:[pr(1),st(9)]}),'sumar');assert.equal(fila()[6],9);assert.equal(fila()[4],19);
 run('enviarReporte',pin,R({fecha:f,turno:'C',items:[],sinStock:true}),'sumar');assert.equal(fila()[6],0);
 assert.deepEqual(S('Por turno').filter(x=>+x[0]===+fila()[0]).map(x=>[x[1],x[5],x[9]]),[['A',10,20],['B',6,9],['C',3,0]]);
-bad(/no quedó stock/,pin,R({sinStock:true,items:[st(1)]}),'');}
+bad(/no había stock/,pin,R({sinStock:true,items:[st(1)]}),'');}
+{// despacho = inicio + produccion - reproceso - inicio del siguiente
+const f=dia(-6),g=dia(-5),T=(x,t)=>S('Por turno').find(r=>+r[0]===+new Date(x+'T00:00:00-05:00')&&r[1]===t).slice(-3),D=x=>S('Resumen diario').find(r=>+r[0]===+new Date(x+'T00:00:00-05:00')).slice(-2);
+const E=(fecha,turno,st,pr,gen,modo='')=>run('enviarReporte',pin,R({fecha,turno,sinStock:st===0,items:[...(st?[{s:'stock',c:'I',p:'161',v:st}]:[]),{s:'bigbag',c:'GU',p:'083',v:pr},{s:'gen',c:'Lluvia',v:gen}]}),modo);
+E(f,'A',20,10,2);assert.deepEqual(T(f,'A'),['','','Pendiente del turno B']);
+E(f,'B',12,5,0);assert.deepEqual(T(f,'A'),[12,16,'Calculado']);
+E(f,'C',null,4,0);assert.equal(T(f,'B')[2],'Falta conteo del turno C');assert.equal(T(f,'C')[2],'Falta conteo del turno C');
+E(f,'C',7,4,0,'reemplazar');assert.equal(T(f,'B')[1],10);assert.deepEqual(D(f),['','Incompleto: turno C']);
+const viejo=root.s[f.slice(0,7)].f.find(x=>x.n.includes(f)&&!x.t);assert(/Pendiente del turno A/.test(viejo.html));
+E(g,'A',0,1,0);assert.deepEqual(T(f,'C'),[0,11,'Calculado']);assert.deepEqual(D(f),[37,'Calculado']);
+const nuevo=root.s[f.slice(0,7)].f.find(x=>x.n.includes(f)&&!x.t);assert(!/Pendiente/.test(nuevo.html)&&/<td>37<\/td>/.test(nuevo.html));
+E(g,'B',9,1,0);assert.deepEqual(T(g,'A'),[9,-8,'Revisar: sale negativo']);}
 {// fotos
 const fr='Frente silo 6 / 7',jpg=Buffer.from([255,216,255,1]).toString('base64'),r=R({fecha:dia(-3),items:[{s:'orden',c:fr,v:1}]});
 run('enviarReporte',pin,r,'');const F=(id,f=fr,d=jpg)=>run('adjuntarFoto',pin,r.id,{id,frente:f,datos:d});
 F('foto-0001');F('foto-0001');F('foto-0002');F('foto-0003');assert.equal(S('Fotos').length,4);
 assert.throws(()=>F('foto-0004'),/Máximo/);assert.throws(()=>F('foto-0005','Frente APT'),/frente/);assert.throws(()=>F('foto-0006',fr,btoa('hola')),/válida/);
 assert.throws(()=>run('adjuntarFoto','0',r.id,{}),/PIN/);assert.throws(()=>run('adjuntarFoto',pin,'otro',{id:'foto-0007',frente:fr,datos:jpg}),/no existe/);
-run('terminarFotos',pin,r.id);assert.deepEqual(S('Resumen diario').find(f=>+f[0]===+new Date(dia(-3)+'T00:00:00-05:00')).slice(-2),[1,3]);
+run('terminarFotos',pin,r.id);assert.deepEqual(S('Resumen diario').find(f=>+f[0]===+new Date(dia(-3)+'T00:00:00-05:00')).slice(-4,-2),[1,3]);
 // instalación anterior sin la columna ni la pestaña nuevas
 const L=S('Listas');L.forEach(f=>f.length=5);L[1][0]='Cemento editado';ss.quitar('Fotos');run('configurar');assert.equal(S('Listas')[0][5],'Frentes de limpieza');assert.equal(S('Listas')[3][5],fr);assert.equal(S('Listas')[1][0],'Cemento editado');S('Listas')[1][0]='I';run('configurar');assert.equal(S('Listas')[0].length,6);}
 console.log('servidor OK');

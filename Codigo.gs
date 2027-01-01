@@ -38,9 +38,10 @@ const COL_REGISTRO = ['ID', 'Fecha', 'Turno', 'Sección', 'Concepto', 'Bolsón /
 const COL_RESUMEN = ['Fecha', 'Turnos reportados', 'Granel (TM)', 'Producción 083', 'Producción 161',
   'Stock APT 083 (último conteo)', 'Stock APT 161 (último conteo)', 'Total producido (bolsones)', 'TM producción Big Bag (aprox.)',
   'TM stock APT (aprox.)', 'Reproceso generado', 'Reproceso avanzado', 'Saldo de reproceso',
-  'Limpiezas realizadas', 'Fotos'];
+  'Limpiezas realizadas', 'Fotos', 'Despacho calculado (bolsones)', 'Estado del despacho'];
 const COL_TURNOS = ['Fecha', 'Turno', 'Reportado por', 'Granel (TM)', 'Producción 083', 'Producción 161',
-  'Total producido (bolsones)', 'TM producción Big Bag (aprox.)', 'Stock APT 083', 'Stock APT 161', 'TM stock APT (aprox.)'];
+  'Total producido (bolsones)', 'TM producción Big Bag (aprox.)', 'Stock APT 083', 'Stock APT 161', 'TM stock APT (aprox.)',
+  'Reproceso generado', 'Stock que recibe el turno siguiente', 'Despacho calculado (bolsones)', 'Estado del despacho'];
 const COL_FOTOS = ['ID foto', 'ID reporte', 'Fecha', 'Turno', 'Frente', 'Enlace', 'Reportado por', 'ID archivo'];
 
 /* ---------- Instalación ---------- */
@@ -184,18 +185,19 @@ function enviarReporte(pin, bruto, modo) {
     SpreadsheetApp.flush();
 
     // El dato ya está guardado: un fallo del resumen o el PDF no debe hacer que el operador reenvíe.
-    return { estado: 'ok', id: d.id, pdf: publicar_(d.id, d.fecha, cfg) };
+    return { estado: 'ok', id: d.id, pdf: publicar_(d.id, d.fecha, cfg, d.turno === 'A') };
   } finally {
     lock.releaseLock();
   }
 }
 
-/** Rehace resumen y PDF. Devuelve false si falló. */
-function publicar_(id, fecha, cfg) {
+/** Rehace resumen y PDF. El conteo del turno A cierra el despacho del turno C de ayer: ese PDF también se rehace. */
+function publicar_(id, fecha, cfg, conAyer) {
   try {
     const reportes = leerReportes_();
     escribirResumen_(reportes, cfg);
     crearPdf_(fecha, reportes, cfg);
+    if (conAyer) crearPdf_(fechaTexto_(new Date(aFecha_(fecha).getTime() - 864e5)), reportes, cfg);
     return true;
   } catch (e) {
     console.error('Reporte ' + id + ' guardado, pero falló el resumen o el PDF: ' + e);
@@ -296,7 +298,7 @@ function validar_(b, cfg) {
     if (v > 0) d.items.push({ s: s, c: c, p: p, v: Math.round(v * 100) / 100 });
   });
   if (d.items.some(function (i) { return i.s === 'stock'; })) {
-    if (d.conteo) throw new Error('Marcaste que no quedó stock en APT, pero hay cantidades en esa sección.');
+    if (d.conteo) throw new Error('Marcaste que no había stock, pero hay cantidades en esa sección.');
     d.conteo = true;
     d.ubicacion = String(b.ubicacion || '');
     if (L['Ubicaciones'].indexOf(d.ubicacion) < 0) throw new Error('Selecciona la ubicación del stock.');
@@ -408,6 +410,47 @@ function conteoStock_(datos, turno) {
   }).pop() || null;
 }
 
+/** Datos vigentes agrupados por fecha + turno. */
+function agruparTurnos_(reportes) {
+  const g = {};
+  reportes.forEach(function (r) {
+    if (r.estado !== 'VIGENTE') return;
+    const k = r.datos.fecha + r.datos.turno;
+    (g[k] = g[k] || []).push(r.datos);
+  });
+  return g;
+}
+
+/**
+ * Despacho = stock al iniciar + producción - reproceso generado - stock que recibe el turno siguiente.
+ * Solo en total de bolsones: el reproceso no se reporta por tipo de bolsón.
+ */
+function despacho_(grupos, fecha, turno) {
+  const datos = grupos[fecha + turno];
+  if (!datos) return { valor: '', recibe: '', estado: 'Sin reporte' };
+  const sig = turno === 'C' ? { f: fechaTexto_(new Date(aFecha_(fecha).getTime() + 864e5)), t: 'A' }
+    : { f: fecha, t: TURNOS[TURNOS.indexOf(turno) + 1] };
+  const siguientes = grupos[sig.f + sig.t];
+  const bolsones = function (d) { const st = totales_(d).st; return st['083'] + st['161']; };
+  const inicio = conteoStock_(datos, turno), fin = siguientes ? conteoStock_(siguientes, sig.t) : null;
+  const recibe = fin ? bolsones(fin) : '';
+  if (!inicio) return { valor: '', recibe: recibe, estado: 'Falta conteo del turno ' + turno };
+  if (!siguientes) return { valor: '', recibe: '', estado: 'Pendiente del turno ' + sig.t };
+  if (!fin) return { valor: '', recibe: '', estado: 'Falta conteo del turno ' + sig.t };
+  let v = bolsones(inicio) - recibe;
+  datos.forEach(function (d) { const t = totales_(d); v += t.bb['083'] + t.bb['161'] - t.gen; });
+  return { valor: v, recibe: recibe, estado: v < 0 ? 'Revisar: sale negativo' : 'Calculado' };
+}
+
+/** Despacho del día: solo si los tres turnos se pudieron calcular. */
+function despachoDia_(grupos, fecha) {
+  const r = TURNOS.map(function (t) { return despacho_(grupos, fecha, t); });
+  const faltan = TURNOS.filter(function (t, i) { return r[i].valor === ''; });
+  if (faltan.length) return { valor: '', estado: 'Incompleto: turno ' + faltan.join(', ') };
+  return { valor: r[0].valor + r[1].valor + r[2].valor,
+    estado: r.some(function (x) { return x.valor < 0; }) ? 'Revisar: un turno sale negativo' : 'Calculado' };
+}
+
 /** [083, 161, TM] del último conteo; vacíos si nadie contó. */
 function filaStock_(datos, turno, pesos) {
   const d = conteoStock_(datos, turno);
@@ -433,24 +476,25 @@ function escribirResumen_(reportes, cfg) {
     f.turnos[r.datos.turno] = true;
     f.items = f.items.concat(r.datos.items);
   });
+  const grupos = agruparTurnos_(reportes);
   let saldo = cfg.saldo;
   const filas = Object.keys(dias).sort().map(function (k) {
     const t = totales_(dias[k]);
     saldo += t.gen - t.avance;
-    const st = filaStock_(dias[k].datos, '', cfg.pesos);
+    const st = filaStock_(dias[k].datos, '', cfg.pesos), desp = despachoDia_(grupos, k);
     return [aFecha_(k), Object.keys(dias[k].turnos).sort().join(', '), t.granel, t.bb['083'], t.bb['161'], st[0], st[1], t.bb['083'] + t.bb['161'], tmBigBag_(t.bb['083'], t.bb['161'], cfg.pesos),
-      st[2], t.gen, t.avance, saldo, t.orden, dias[k].fotos];
+      st[2], t.gen, t.avance, saldo, t.orden, dias[k].fotos, desp.valor, desp.estado];
   });
   reescribir_('Resumen diario', COL_RESUMEN, filas);
 
   const porTurno = [];
   Object.keys(dias).sort().forEach(function (k) {
     Object.keys(dias[k].turnos).sort().forEach(function (turno) {
-      const datos = dias[k].datos.filter(function (d) { return d.turno === turno; });
+      const datos = grupos[k + turno], desp = despacho_(grupos, k, turno);
       const t = totales_({ items: [].concat.apply([], datos.map(function (d) { return d.items; })) });
       porTurno.push([aFecha_(k), turno, seguro_(datos.map(function (d) { return d.reporta; }).join(', ')), t.granel,
         t.bb['083'], t.bb['161'], t.bb['083'] + t.bb['161'], tmBigBag_(t.bb['083'], t.bb['161'], cfg.pesos)]
-        .concat(filaStock_(datos, turno, cfg.pesos)));
+        .concat(filaStock_(datos, turno, cfg.pesos), [t.gen, desp.recibe, desp.valor, desp.estado]));
     });
   });
   reescribir_('Por turno', COL_TURNOS, porTurno);
@@ -487,13 +531,13 @@ function crearPdf_(fecha, reportes, cfg) {
   const it = carpeta.getFilesByName(nombre);
   while (it.hasNext()) viejos.push(it.next());
   if (delDia.length) {
-    const html = htmlPdf_(fecha, delDia.map(function (r) { return r.datos; }), cfg);
+    const html = htmlPdf_(fecha, delDia.map(function (r) { return r.datos; }), cfg, agruparTurnos_(reportes));
     carpeta.createFile(Utilities.newBlob(html, 'text/html', 'r.html').getAs('application/pdf').setName(nombre));
   }
   viejos.forEach(function (f) { f.setTrashed(true); });
 }
 
-function htmlPdf_(fecha, datos, cfg) {
+function htmlPdf_(fecha, datos, cfg, grupos) {
   const L = listas_();
   const suma = function (s, c, p, turno) {
     let n = 0;
@@ -568,8 +612,11 @@ function htmlPdf_(fecha, datos, cfg) {
     kpi('Reproceso avanzado', suma('avance', null, null)) + '</tr></table>' +
     simple('Granel / Bombona (TM)', 'granel', L['Mangas']) +
     doble('Producción Big Bag (bolsones)', 'bigbag', L['Cementos'], BOLSONES, BOLSONES) +
-    doble('Stock Big Bag que queda de turnos anteriores (bolsones)' + (ubic ? ' - Ubicación: ' + esc_(ubic) : '') +
+    doble('Stock Big Bag al iniciar el turno (bolsones)' + (ubic ? ' - Ubicación: ' + esc_(ubic) : '') +
       (conteo ? ' - Último conteo: turno ' + conteo.turno : ' - Sin conteo'), 'stock', L['Cementos'], BOLSONES, BOLSONES) +
+    '<h2>Despacho Big Bag calculado (bolsones)</h2><table class="g"><tr><th class="n">Stock inicial + producción - reproceso - stock siguiente</th>' +
+    TURNOS.map(function (t) { return th('Turno ' + t); }).join('') + th('Total') + '</tr><tr class="t"><td class="n">Despacho</td>' +
+    TURNOS.map(function (t) { return celdaDespacho_(despacho_(grupos, fecha, t)); }).join('') + celdaDespacho_(despachoDia_(grupos, fecha)) + '</tr></table>' +
     simple('Generación de reprocesos (bolsones)', 'gen', L['Causas de reproceso']) +
     simple('Avance de reproceso (bolsones)', 'avance', ['Avance']) +
     doble('Personal', 'personal', L['Frentes'], ROLES, ['Oper.', 'Ayud.', 'Ay. bomb.']) +
@@ -580,6 +627,10 @@ function htmlPdf_(fecha, datos, cfg) {
         return '<tr><td style="width:12%">Turno ' + d.turno + '</td><td class="n">' + esc_(d.reporta) +
           '</td><td style="text-align:left">' + (esc_(d.obs) || '-') + '</td></tr>';
       }).join('') + '</table>' + htmlFotos_(fotos) + '</body></html>';
+}
+
+function celdaDespacho_(d) {
+  return '<td>' + (d.valor === '' ? d.estado : d.valor + (d.estado === 'Calculado' ? '' : ' (revisar)')) + '</td>';
 }
 
 /** Fotos en filas de tres, Se limita a 36 para no exceder lo que Google convierte a PDF. */

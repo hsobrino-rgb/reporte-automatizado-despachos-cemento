@@ -16,7 +16,9 @@ No hace falta compartirles la hoja ni la carpeta.
 
 ## Uso diario
 - **Resumen diario**: totales por fecha y saldo de reproceso acumulado.
-- **Por turno**: producción y stock de cada turno, para comparar turnos.
+- **Por turno**: producción, stock y despacho calculado de cada turno, para comparar turnos.
+  Despacho = stock al iniciar + producción - reproceso generado - stock que recibe el turno siguiente.
+  Queda pendiente hasta que el turno siguiente reporte su conteo. Si sale negativo, revisa los conteos.
 - **Registro**: una fila por dato, lista para tablas dinámicas. Filtra Estado = VIGENTE.
   No sumes las filas de Stock: son conteos. Para el stock usa Resumen diario o Por turno.
 - **Reportes**: un renglón por envío. Los reemplazados quedan como ANULADO.
