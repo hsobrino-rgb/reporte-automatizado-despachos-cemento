@@ -24,7 +24,7 @@ class Folder{constructor(){this.f=[];this.s={}}getUrl(){return'u'}isTrashed(){re
 const root=new Folder();
 const fmt=(d)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima'}).format(d);
 const ctx={Date,console:{error:m=>registrar(m)},Logger:{log(){}},
- PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k],setProperties:o=>Object.assign(props,o)})},
+ PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k],setProperties:o=>Object.assign(props,o),setProperty:(k,v)=>{props[k]=String(v)}})},
  CacheService:{getScriptCache:()=>({get:k=>cache[k]||null,put:(k,v)=>cache[k]=v})},
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
  SpreadsheetApp:{create:()=>{G.creadas=(G.creadas||0)+1;return ss},openById:()=>ss,flush(){}},

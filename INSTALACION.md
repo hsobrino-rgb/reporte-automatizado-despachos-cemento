@@ -13,6 +13,16 @@
 
 No hace falta compartirles la hoja ni la carpeta.
 
+## Formulario de Google (si los contratistas no pueden abrir la página web)
+1. Con el código actualizado, elige la función **crearFormulario**, pulsa **Ejecutar** y acepta los permisos nuevos.
+2. El registro muestra dos enlaces: el de quien registra y el de edición (solo para ti).
+3. Abre el de edición y pulsa **Publicar**. En los encuestados elige **Cualquier persona con el enlace**.
+4. Pruébalo en una ventana de incógnito antes de enviarlo.
+
+El formulario llena la misma hoja, el resumen, el despacho calculado y el PDF. No recibe fotos ni pide PIN:
+cualquiera que tenga el enlace puede enviar reportes. Los que no se pueden registrar quedan en **Por revisar**
+y te llega un correo. Si cambias **Listas**, ejecuta otra vez `crearFormulario`; el enlace no cambia.
+
 ## Uso diario
 - **Resumen diario**: totales por fecha y saldo de reproceso acumulado.
 - **Por turno**: producción, stock y despacho calculado de cada turno, para comparar turnos.

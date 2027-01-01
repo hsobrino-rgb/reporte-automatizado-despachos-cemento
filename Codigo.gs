@@ -163,7 +163,10 @@ function iniciar(pin) {
 
 /** Guarda un reporte. modo: '' | 'sumar' | 'reemplazar' (cuando el turno ya tiene reporte). */
 function enviarReporte(pin, bruto, modo) {
-  const cfg = validarPin_(pin);
+  return guardar_(bruto, modo, validarPin_(pin));
+}
+
+function guardar_(bruto, modo, cfg) {
   const d = validar_(bruto, cfg);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) throw new Error('El sistema está ocupado. Vuelve a intentar en unos segundos.');
@@ -255,6 +258,172 @@ function terminarFotos(pin, idReporte) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ---------- Formulario de Google (alternativa a la página web) ---------- */
+
+const MODOS = { 'No, es el primero': '', 'Sí, quiero corregirlo: este reemplaza al anterior': 'reemplazar',
+  'Sí, agrego lo que faltaba: se suma al anterior': 'sumar' };
+const COL_REVISAR = ['Recibido', 'Motivo', 'Fecha', 'Turno', 'Reportado por', 'Datos', 'ID'];
+
+/**
+ * Crea el formulario con las mismas preguntas de la página y lo conecta a esta hoja.
+ * Si ya existe, lo rehace con las Listas actuales y conserva el enlace.
+ * Google no permite recibir fotos de personas sin cuenta: aquí solo se marca qué frentes se limpiaron.
+ */
+function crearFormulario() {
+  configurar();
+  const props = PropertiesService.getScriptProperties();
+  const L = listas_();
+  const titulo = 'Reporte de despachos y reprocesos - Big Bag';
+  let form;
+  if (props.getProperty('FORM_ID')) {
+    form = FormApp.openById(props.getProperty('FORM_ID'));
+    for (let i = form.getItems().length - 1; i >= 0; i--) form.deleteItem(i);
+  } else {
+    form = FormApp.create(titulo);
+    DriveApp.getFileById(form.getId()).moveTo(DriveApp.getFolderById(props.getProperty('CARPETA_ID')));
+    props.setProperty('FORM_ID', form.getId());
+  }
+  form.setTitle(titulo)
+    .setDescription('Llénalo al terminar el turno. Deja en blanco lo que no tuvo movimiento.')
+    .setConfirmationMessage('Reporte recibido. Si te equivocaste, envía otro completo y elige "este reemplaza al anterior".')
+    .setCollectEmail(false).setAllowResponseEdits(false).setLimitOneResponsePerUser(false)
+    .setShowLinkToRespondAgain(true).setProgressBar(true);
+
+  const mapa = {};
+  const guardar = function (item, clave) { mapa[item.getId()] = clave; return item; };
+  const entero = FormApp.createTextValidation().setHelpText('Solo números enteros, sin puntos ni comas.')
+    .requireTextMatchesPattern('^[0-9]{1,4}$').build();
+  const decimal = FormApp.createTextValidation().setHelpText('Solo números, máximo 2 decimales y sin separador de miles.')
+    .requireTextMatchesPattern('^[0-9]{1,4}([.,][0-9]{1,2})?$').build();
+  const numero = function (texto, clave, validacion) {
+    guardar(form.addTextItem().setTitle(texto).setValidation(validacion || entero), clave);
+  };
+  const pagina = function (t, ayuda) { form.addPageBreakItem().setTitle(t).setHelpText(ayuda || ''); };
+  const porBolson = function (s) {
+    BOLSONES.forEach(function (p) {
+      form.addSectionHeaderItem().setTitle('Bolsón ' + p + (p === '161' ? ' (1,5 TM)' : ''));
+      L['Cementos'].forEach(function (c) { numero((s === 'stock' ? 'Stock ' : 'Producción ') + c + ' - bolsón ' + p, [s, c, p]); });
+    });
+  };
+
+  form.addImageItem().setTitle(' ').setWidth(600)
+    .setImage(Utilities.newBlob(Utilities.base64Decode(LOGO_FORMULARIO.split(',')[1]), 'image/png', 'logos.png'));
+  guardar(form.addDateItem().setTitle('Fecha').setHelpText('El turno C se registra con la fecha en que empezó (11 pm).').setRequired(true), 'fecha');
+  guardar(form.addMultipleChoiceItem().setTitle('Turno')
+    .setChoiceValues(['A (7 am - 3 pm)', 'B (3 - 11 pm)', 'C (11 pm - 7 am)']).setRequired(true), 'turno');
+  guardar(form.addTextItem().setTitle('Nombre de quien reporta').setRequired(true), 'reporta');
+  guardar(form.addMultipleChoiceItem().setTitle('¿Ya se envió un reporte de este mismo turno?')
+    .setChoiceValues(Object.keys(MODOS)).setRequired(true), 'modo');
+
+  pagina('Granel / Bombona', 'Toneladas despachadas por manga.');
+  L['Mangas'].forEach(function (c) { numero(c + ' (TM)', ['granel', c, ''], decimal); });
+
+  pagina('Producción Big Bag', 'Bolsones producidos en este turno, por tipo de cemento.');
+  porBolson('bigbag');
+
+  pagina('Stock Big Bag', 'Bolsones que había en el almacén al empezar tu turno, antes de producir. No cuentes los separados para reproceso.');
+  guardar(form.addMultipleChoiceItem().setTitle('¿Contaste el stock al empezar el turno?')
+    .setChoiceValues(['Sí, y lo anoto abajo', 'Sí, y no había stock', 'No lo conté']).setRequired(true), 'conteo');
+  if (L['Ubicaciones'].length > 1) {
+    guardar(form.addListItem().setTitle('Ubicación del stock').setChoiceValues(L['Ubicaciones']), 'ubicacion');
+  }
+  porBolson('stock');
+
+  pagina('Reprocesos', 'En bolsones.');
+  L['Causas de reproceso'].forEach(function (c) { numero('Generados por ' + c.toLowerCase(), ['gen', c, '']); });
+  numero('Avance: bolsones ya reprocesados en el turno', ['avance', 'Avance', '']);
+
+  pagina('Personal', 'Número de personas por frente.');
+  L['Frentes'].forEach(function (c) {
+    form.addSectionHeaderItem().setTitle(c);
+    ROLES.forEach(function (p) { numero(c + ' - ' + p.toLowerCase(), ['personal', c, p]); });
+  });
+
+  pagina('Orden y limpieza y observaciones');
+  guardar(form.addCheckboxItem().setTitle('Frentes donde se realizó orden y limpieza').setChoiceValues(L['Frentes de limpieza']), 'orden');
+  guardar(form.addParagraphTextItem().setTitle('Observaciones')
+    .setHelpText('Paradas, demoras o incidentes. Si no hubo movimiento, indícalo aquí.'), 'obs');
+
+  props.setProperty('FORM_MAPA', JSON.stringify(mapa));
+  if (!props.getProperty('FORM_DESDE')) props.setProperty('FORM_DESDE', String(Date.now()));
+  if (!ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'procesarRespuestas'; })) {
+    ScriptApp.newTrigger('procesarRespuestas').forForm(form).onFormSubmit().create();
+  }
+  // Estas opciones dependen de la cuenta y de la política de la empresa; si fallan, se ajustan a mano.
+  try { form.setRequireLogin(false); } catch (e) { Logger.log('AVISO: no se pudo quitar el inicio de sesión: ' + e.message); }
+  try { if (form.setPublished) form.setPublished(true); } catch (e) { Logger.log('AVISO: publícalo desde el formulario: ' + e.message); }
+  Logger.log('FORMULARIO LISTO\nPara quien registra: ' + form.getPublishedUrl() + '\nPara editarlo (solo tú): ' + form.getEditUrl());
+}
+
+/**
+ * Se ejecuta con cada envío del formulario. Revisa todas las respuestas recientes, no solo la última,
+ * por si Google no avisó de alguna. Las ya procesadas se saltan. También se puede ejecutar a mano.
+ */
+function procesarRespuestas() {
+  const props = PropertiesService.getScriptProperties();
+  const cfg = config_(), mapa = JSON.parse(props.getProperty('FORM_MAPA'));
+  const desde = Math.max(Number(props.getProperty('FORM_DESDE')), Date.now() - cfg.dias * 864e5);
+  const ss = libro_();
+  const revisar = ss.getSheetByName('Por revisar') || ss.insertSheet('Por revisar');
+  encabezar_(revisar, COL_REVISAR);
+  const hechos = {};
+  leerReportes_().forEach(function (r) { hechos[r.id] = true; });
+  revisar.getDataRange().getValues().forEach(function (f) { hechos[f[COL_REVISAR.length - 1]] = true; });
+
+  FormApp.openById(props.getProperty('FORM_ID')).getResponses(new Date(desde)).forEach(function (resp) {
+    const id = 'f-' + resp.getId().replace(/[^A-Za-z0-9]/g, '').slice(-36);
+    if (hechos[id]) return;
+    let r = {};
+    try {
+      r = leerRespuesta_(resp, mapa, id);
+      const res = guardar_(r.bruto, r.modo, cfg);
+      if (res.estado === 'existe') {
+        throw new Error('Ese turno ya tenía reporte de ' + res.por.join(', ') + ' y marcaron que era el primero.');
+      }
+    } catch (e) {
+      if (/está ocupado/.test(e.message)) return; // se recupera con el siguiente envío
+      const b = r.bruto || {};
+      agregar_(revisar, [[new Date(), seguro_(e.message), b.fecha || '', b.turno || '', seguro_(b.reporta || ''), JSON.stringify(r), id]]);
+      avisar_(e.message, b, ss.getUrl());
+    }
+  });
+}
+
+function leerRespuesta_(resp, mapa, id) {
+  const b = { id: id, fecha: '', turno: '', reporta: '', obs: '', ubicacion: listas_()['Ubicaciones'][0], sinStock: false, items: [] };
+  let modo = '', conteo = '';
+  resp.getItemResponses().forEach(function (ir) {
+    const k = mapa[ir.getItem().getId()], v = ir.getResponse();
+    if (!k || v === null || v === '') return;
+    if (Array.isArray(k)) b.items.push({ s: k[0], c: k[1], p: k[2], v: Number(String(v).replace(',', '.')) });
+    else if (k === 'turno') b.turno = String(v).charAt(0);
+    else if (k === 'modo') modo = MODOS[v] || '';
+    else if (k === 'conteo') conteo = String(v);
+    else if (k === 'orden') v.forEach(function (c) { b.items.push({ s: 'orden', c: c, p: '', v: 1 }); });
+    else b[k] = String(v);
+  });
+  // Si anotó cantidades, valen las cantidades aunque haya marcado otra cosa.
+  const hayStock = b.items.some(function (i) { return i.s === 'stock' && i.v > 0; });
+  b.sinStock = !hayStock && conteo === 'Sí, y no había stock';
+  // Turno C llenado a las 7 am con la fecha de hoy: corresponde a ayer.
+  const enviado = resp.getTimestamp();
+  if (INICIO_TURNO[b.turno] && b.fecha === fechaTexto_(enviado) &&
+      Date.parse(b.fecha + 'T' + INICIO_TURNO[b.turno] + ':00-05:00') > enviado.getTime()) {
+    b.fecha = fechaTexto_(new Date(enviado.getTime() - 864e5));
+    b.obs = (b.obs + ' [Fecha ajustada al día en que empezó el turno]').trim();
+  }
+  return { bruto: b, modo: modo };
+}
+
+/** El operador ya vio "Reporte recibido", así que el rechazo se avisa por correo al dueño del script. */
+function avisar_(motivo, b, url) {
+  try {
+    MailApp.sendEmail(Session.getEffectiveUser().getEmail(), 'Reporte de big bag por revisar',
+      'Un reporte del formulario no se registró.\n\nMotivo: ' + motivo + '\nFecha: ' + (b.fecha || '-') + '\nTurno: ' + (b.turno || '-') +
+      '\nReportado por: ' + (b.reporta || '-') + '\n\nLos datos están en la pestaña "Por revisar": ' + url);
+  } catch (e) { console.error('No se pudo enviar el aviso: ' + e); }
 }
 
 /* ---------- Validación ---------- */
