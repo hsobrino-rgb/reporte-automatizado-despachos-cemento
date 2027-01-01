@@ -5,6 +5,7 @@ Formulario web en Google Apps Script para que el personal contratista registre p
 genera un PDF diario en Google Drive.
 
 - `Codigo.gs`, `Logos.gs`, `Pagina.html`: el proyecto de Apps Script.
+- `Imagenes.gs`: banners del formulario, generados desde `imagenes/`.
 - `INSTALACION.md`: instalación y uso.
 - `Instalador_un_solo_archivo.gs`: lo mismo en un solo archivo para pegar. Lo genera `node construir.js`.
 - `ejemplos/`: demo que funciona sin Google, vista del formulario y PDF con datos ficticios.

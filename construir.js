@@ -7,14 +7,14 @@ const codigo = leer('Codigo.gs'), logos = leer('Logos.gs'), pagina = leer('Pagin
 // 1. Instalador: todo el proyecto en un solo archivo para pegar en Apps Script.
 fs.writeFileSync(__dirname + '/Instalador_un_solo_archivo.gs',
   uno(codigo, "createTemplateFromFile('Pagina')", 'createTemplate(PAGINA)') +
-  '\n/* ---------- Generado por construir.js: logos y página ---------- */\n' + logos +
+  '\n/* ---------- Generado por construir.js: logos, banners y página ---------- */\n' + logos + leer('Imagenes.gs') +
   'const PAGINA = ' + JSON.stringify(pagina) + ';\n');
 
 // 2. Demo: la misma página y el mismo código, con Google simulado en el navegador.
 const logo = n => new RegExp('const LOGO_' + n + " = '([^']+)'").exec(logos)[1];
 const servidor = 'const G=crearGoogle(Date,m=>console.error(m));' +
   'const {Logger,PropertiesService,CacheService,LockService,SpreadsheetApp,DriveApp,Utilities}=G.ctx;\n' +
-  codigo + '\n' + logos.replace(/^const LOGO_FORMULARIO.*$/m, '') + "\nconfigurar();G.ss.getSheetByName('Config').getRange(2,2).setValue('123456');" +
+  codigo + '\n' + logos + "\nconfigurar();G.ss.getSheetByName('Config').getRange(2,2).setValue('123456');" +
   'return {G,api:{iniciar,enviarReporte,adjuntarFoto,terminarFotos}};';
 const barra = `<style>#demo{background:#fff6dd;border-bottom:1px solid #c98a00;padding:8px 16px;text-align:center;font-size:15px}
 #demo button{padding:6px 12px;margin:4px}#ver{width:min(1100px,calc(100vw - 24px));max-width:none}#ver .t{overflow:auto;max-height:62vh;margin:12px 0}

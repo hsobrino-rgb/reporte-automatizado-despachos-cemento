@@ -279,6 +279,10 @@ function crearFormulario() {
   let form;
   if (props.getProperty('FORM_ID')) {
     form = FormApp.openById(props.getProperty('FORM_ID'));
+    // Las respuestas pendientes se leen con las preguntas actuales, antes de cambiarlas.
+    if (props.getProperty('FORM_MAPA')) procesarRespuestas();
+    // Google no deja borrar una sección a la que salta otra pregunta: primero se quitan los saltos.
+    form.getItems(FormApp.ItemType.MULTIPLE_CHOICE).forEach(function (i) { i.asMultipleChoiceItem().setChoiceValues(['-']); });
     for (let i = form.getItems().length - 1; i >= 0; i--) form.deleteItem(i);
   } else {
     form = FormApp.create(titulo);
@@ -286,8 +290,8 @@ function crearFormulario() {
     props.setProperty('FORM_ID', form.getId());
   }
   form.setTitle(titulo)
-    .setDescription('Llénalo al terminar el turno. Deja en blanco lo que no tuvo movimiento.')
-    .setConfirmationMessage('Reporte recibido. Si te equivocaste, envía otro completo y elige "este reemplaza al anterior".')
+    .setDescription('Toma unos 3 minutos. Solo verás las secciones que tuvieron movimiento.')
+    .setConfirmationMessage('¡Listo! Tu reporte fue recibido. Si te equivocaste, envía otro completo y elige "este reemplaza al anterior".')
     .setCollectEmail(false).setAllowResponseEdits(false).setLimitOneResponsePerUser(false)
     .setShowLinkToRespondAgain(true).setProgressBar(true);
 
@@ -300,51 +304,71 @@ function crearFormulario() {
   const numero = function (texto, clave, validacion) {
     guardar(form.addTextItem().setTitle(texto).setValidation(validacion || entero), clave);
   };
-  const pagina = function (t, ayuda) { form.addPageBreakItem().setTitle(t).setHelpText(ayuda || ''); };
-  const porBolson = function (s) {
+  const banner = function (n) {
+    form.addImageItem().setTitle(' ').setWidth(600).setAlignment(FormApp.Alignment.CENTER)
+      .setImage(Utilities.newBlob(Utilities.base64Decode(BANNERS[n]), 'image/png', n + '.png'));
+  };
+  const pagina = function (t, ayuda, imagen) {
+    const p = form.addPageBreakItem().setTitle(t).setHelpText(ayuda || '');
+    if (imagen) banner(imagen);
+    return p;
+  };
+  const opcion = function (t, ayuda) { return form.addMultipleChoiceItem().setTitle(t).setHelpText(ayuda || '').setRequired(true); };
+  // Cada opción lleva a una sección; sin movimiento, se salta la sección de detalle.
+  const saltos = function (item, destinos) {
+    item.setChoices(destinos.map(function (d) { return item.createChoice(d[0], d[1]); }));
+  };
+  const porBolson = function (s, sufijo) {
     BOLSONES.forEach(function (p) {
-      form.addSectionHeaderItem().setTitle('Bolsón ' + p + (p === '161' ? ' (1,5 TM)' : ''));
-      L['Cementos'].forEach(function (c) { numero((s === 'stock' ? 'Stock ' : 'Producción ') + c + ' - bolsón ' + p, [s, c, p]); });
+      form.addSectionHeaderItem().setTitle('BOLSÓN ' + p + (p === '161' ? ' (1,5 TM)' : '')).setHelpText('Deja en blanco los que no tuvieron.');
+      L['Cementos'].forEach(function (c) { numero(c + ' en ' + p + sufijo, [s, c, p]); });
     });
   };
 
-  form.addImageItem().setTitle(' ').setWidth(600)
-    .setImage(Utilities.newBlob(Utilities.base64Decode(LOGO_FORMULARIO.split(',')[1]), 'image/png', 'logos.png'));
-  guardar(form.addDateItem().setTitle('Fecha').setHelpText('El turno C se registra con la fecha en que empezó (11 pm).').setRequired(true), 'fecha');
-  guardar(form.addMultipleChoiceItem().setTitle('Turno')
-    .setChoiceValues(['A (7 am - 3 pm)', 'B (3 - 11 pm)', 'C (11 pm - 7 am)']).setRequired(true), 'turno');
-  guardar(form.addTextItem().setTitle('Nombre de quien reporta').setRequired(true), 'reporta');
-  guardar(form.addMultipleChoiceItem().setTitle('¿Ya se envió un reporte de este mismo turno?')
-    .setChoiceValues(Object.keys(MODOS)).setRequired(true), 'modo');
+  banner('inicio');
+  guardar(form.addDateItem().setTitle('Fecha del turno').setHelpText('El turno C se registra con la fecha en que empezó (11 pm).').setRequired(true), 'fecha');
+  guardar(opcion('Turno').setChoiceValues(['A (7 am - 3 pm)', 'B (3 - 11 pm)', 'C (11 pm - 7 am)']), 'turno');
+  guardar(form.addTextItem().setTitle('Tu nombre').setRequired(true), 'reporta');
+  guardar(opcion('¿Ya se envió un reporte de este mismo turno?').setChoiceValues(Object.keys(MODOS)), 'modo');
+  const hayGranel = opcion('¿Hubo despacho a granel o en bombona?');
 
-  pagina('Granel / Bombona', 'Toneladas despachadas por manga.');
+  const pGranel = pagina('Granel / Bombona', 'Toneladas despachadas por manga.', 'granel');
   L['Mangas'].forEach(function (c) { numero(c + ' (TM)', ['granel', c, ''], decimal); });
 
-  pagina('Producción Big Bag', 'Bolsones producidos en este turno, por tipo de cemento.');
-  porBolson('bigbag');
+  const qBigbag = pagina('Big bag', 'Producción del turno.');
+  const hayBigbag = opcion('¿Se produjeron big bags en este turno?');
+  const pBigbag = pagina('Producción Big Bag', 'Bolsones producidos en este turno, por tipo de cemento.', 'bigbag');
+  porBolson('bigbag', '');
 
-  pagina('Stock Big Bag', 'Bolsones que había en el almacén al empezar tu turno, antes de producir. No cuentes los separados para reproceso.');
-  guardar(form.addMultipleChoiceItem().setTitle('¿Contaste el stock al empezar el turno?')
-    .setChoiceValues(['Sí, y lo anoto abajo', 'Sí, y no había stock', 'No lo conté']).setRequired(true), 'conteo');
+  const qStock = pagina('Stock en almacén', 'Bolsones que había al empezar tu turno, antes de producir. No cuentes los separados para reproceso.');
+  const conteo = guardar(opcion('¿Contaste el stock al empezar el turno?', 'Con este conteo se calcula el despacho.'), 'conteo');
+  const pStock = pagina('Stock Big Bag', 'Lo que contaste al empezar el turno.', 'stock');
   if (L['Ubicaciones'].length > 1) {
     guardar(form.addListItem().setTitle('Ubicación del stock').setChoiceValues(L['Ubicaciones']), 'ubicacion');
   }
-  porBolson('stock');
+  porBolson('stock', ' (stock)');
 
-  pagina('Reprocesos', 'En bolsones.');
+  const qReproceso = pagina('Reprocesos');
+  const hayReproceso = opcion('¿Se generaron o se avanzaron reprocesos?');
+  const pReproceso = pagina('Detalle de reprocesos', 'En bolsones.', 'reproceso');
   L['Causas de reproceso'].forEach(function (c) { numero('Generados por ' + c.toLowerCase(), ['gen', c, '']); });
   numero('Avance: bolsones ya reprocesados en el turno', ['avance', 'Avance', '']);
 
-  pagina('Personal', 'Número de personas por frente.');
+  const pPersonal = pagina('Personal', 'Número de personas por frente.', 'personal');
   L['Frentes'].forEach(function (c) {
-    form.addSectionHeaderItem().setTitle(c);
-    ROLES.forEach(function (p) { numero(c + ' - ' + p.toLowerCase(), ['personal', c, p]); });
+    form.addSectionHeaderItem().setTitle(c.toUpperCase());
+    ROLES.forEach(function (p) { numero(c + ': ' + p.toLowerCase(), ['personal', c, p]); });
   });
 
-  pagina('Orden y limpieza y observaciones');
+  pagina('Orden y limpieza', 'Último paso.', 'orden');
   guardar(form.addCheckboxItem().setTitle('Frentes donde se realizó orden y limpieza').setChoiceValues(L['Frentes de limpieza']), 'orden');
   guardar(form.addParagraphTextItem().setTitle('Observaciones')
     .setHelpText('Paradas, demoras o incidentes. Si no hubo movimiento, indícalo aquí.'), 'obs');
+
+  saltos(hayGranel, [['Sí', pGranel], ['No', qBigbag]]);
+  saltos(hayBigbag, [['Sí', pBigbag], ['No', qStock]]);
+  saltos(conteo, [['Sí, y lo anoto', pStock], ['Sí, y no había stock', qReproceso], ['No lo conté', qReproceso]]);
+  saltos(hayReproceso, [['Sí', pReproceso], ['No', pPersonal]]);
 
   props.setProperty('FORM_MAPA', JSON.stringify(mapa));
   if (!props.getProperty('FORM_DESDE')) props.setProperty('FORM_DESDE', String(Date.now()));

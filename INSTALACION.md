@@ -17,7 +17,8 @@ No hace falta compartirles la hoja ni la carpeta.
 1. Con el código actualizado, elige la función **crearFormulario**, pulsa **Ejecutar** y acepta los permisos nuevos.
 2. El registro muestra dos enlaces: el de quien registra y el de edición (solo para ti).
 3. Abre el de edición y pulsa **Publicar**. En los encuestados elige **Cualquier persona con el enlace**.
-4. Pruébalo en una ventana de incógnito antes de enviarlo.
+4. Para el color, en el editor pulsa la **paleta** (Personalizar tema) y elige el color `#2F6AA3`. Google no permite hacerlo por código.
+5. Pruébalo en una ventana de incógnito antes de enviarlo.
 
 El formulario llena la misma hoja, el resumen, el despacho calculado y el PDF. No recibe fotos ni pide PIN:
 cualquiera que tenga el enlace puede enviar reportes. Los que no se pueden registrar quedan en **Por revisar**
