@@ -166,7 +166,8 @@ function enviarReporte(pin, bruto, modo) {
   return guardar_(bruto, modo, validarPin_(pin));
 }
 
-function guardar_(bruto, modo, cfg) {
+/** fotos: las que llegan por el formulario, [{ frente, archivo }]. */
+function guardar_(bruto, modo, cfg, fotos) {
   const d = validar_(bruto, cfg);
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) throw new Error('El sistema está ocupado. Vuelve a intentar en unos segundos.');
@@ -197,6 +198,7 @@ function guardar_(bruto, modo, cfg) {
     // En un reintento, el detalle solo se escribe si faltaba.
     const registro = ss.getSheetByName('Registro');
     if (d.items.length && !(yaGuardado && filasDe_(registro, d.id).length)) agregar_(registro, detalle_(d));
+    if (fotos && fotos.length) registrarFotos_(d, fotos);
     SpreadsheetApp.flush();
 
     // El dato ya está guardado: un fallo del resumen o el PDF no debe hacer que el operador reenvíe.
@@ -204,6 +206,18 @@ function guardar_(bruto, modo, cfg) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Anota las fotos del formulario, que Google ya guardó en Drive. Una foto con problemas no detiene el reporte. */
+function registrarFotos_(d, fotos) {
+  const filas = [];
+  fotos.forEach(function (f) {
+    try {
+      filas.push([seguro_(f.archivo), d.id, aFecha_(d.fecha), d.turno, seguro_(f.frente), DriveApp.getFileById(f.archivo).getUrl(),
+        seguro_(d.reporta), seguro_(f.archivo)]);
+    } catch (e) { console.error('No se pudo registrar la foto ' + f.archivo + ': ' + e); }
+  });
+  if (filas.length) agregar_(libro_().getSheetByName('Fotos'), filas);
 }
 
 /** Rehace resumen y PDF. El conteo del turno A cierra el despacho del turno C de ayer: ese PDF también se rehace. */
@@ -283,7 +297,10 @@ function crearFormulario() {
     if (props.getProperty('FORM_MAPA')) procesarRespuestas();
     // Google no deja borrar una sección a la que salta otra pregunta: primero se quitan los saltos.
     form.getItems(FormApp.ItemType.MULTIPLE_CHOICE).forEach(function (i) { i.asMultipleChoiceItem().setChoiceValues(['-']); });
-    for (let i = form.getItems().length - 1; i >= 0; i--) form.deleteItem(i);
+    // Las preguntas de fotos se agregan a mano (Google no deja crearlas por código): se conservan.
+    for (let i = form.getItems().length - 1; i >= 0; i--) {
+      if (form.getItems()[i].getType() !== FormApp.ItemType.FILE_UPLOAD) form.deleteItem(i);
+    }
   } else {
     form = FormApp.create(titulo);
     DriveApp.getFileById(form.getId()).moveTo(DriveApp.getFolderById(props.getProperty('CARPETA_ID')));
@@ -361,9 +378,12 @@ function crearFormulario() {
   });
 
   pagina('Orden y limpieza', 'Último paso.', 'orden');
-  guardar(form.addCheckboxItem().setTitle('Frentes donde se realizó orden y limpieza').setChoiceValues(L['Frentes de limpieza']), 'orden');
+  const limpieza = guardar(form.addCheckboxItem().setTitle('Frentes donde se realizó orden y limpieza').setChoiceValues(L['Frentes de limpieza']), 'orden');
   guardar(form.addParagraphTextItem().setTitle('Observaciones')
     .setHelpText('Paradas, demoras o incidentes. Si no hubo movimiento, indícalo aquí.'), 'obs');
+
+  // Las preguntas de fotos quedaron al inicio: se llevan debajo de la limpieza, en el mismo orden.
+  form.getItems(FormApp.ItemType.FILE_UPLOAD).forEach(function (i) { form.moveItem(i.getIndex(), limpieza.getIndex()); });
 
   saltos(hayGranel, [['Sí', pGranel], ['No', qBigbag]]);
   saltos(hayBigbag, [['Sí', pBigbag], ['No', qStock]]);
@@ -402,7 +422,7 @@ function procesarRespuestas() {
     let r = {};
     try {
       r = leerRespuesta_(resp, mapa, id);
-      const res = guardar_(r.bruto, r.modo, cfg);
+      const res = guardar_(r.bruto, r.modo, cfg, r.fotos);
       if (res.estado === 'existe') {
         throw new Error('Ese turno ya tenía reporte de ' + res.por.join(', ') + ' y marcaron que era el primero.');
       }
@@ -417,9 +437,15 @@ function procesarRespuestas() {
 
 function leerRespuesta_(resp, mapa, id) {
   const b = { id: id, fecha: '', turno: '', reporta: '', obs: '', ubicacion: listas_()['Ubicaciones'][0], sinStock: false, items: [] };
+  const frentes = listas_()['Frentes de limpieza'], fotos = [];
   let modo = '', conteo = '';
   resp.getItemResponses().forEach(function (ir) {
     const k = mapa[ir.getItem().getId()], v = ir.getResponse();
+    if (ir.getItem().getType() === FormApp.ItemType.FILE_UPLOAD) {
+      const frente = frenteDe_(ir.getItem().getTitle(), frentes);
+      [].concat(v || []).forEach(function (a) { fotos.push({ frente: frente, archivo: String(a) }); });
+      return;
+    }
     if (!k || v === null || v === '') return;
     if (Array.isArray(k)) b.items.push({ s: k[0], c: k[1], p: k[2], v: Number(String(v).replace(',', '.')) });
     else if (k === 'turno') b.turno = String(v).charAt(0);
@@ -427,6 +453,12 @@ function leerRespuesta_(resp, mapa, id) {
     else if (k === 'conteo') conteo = String(v);
     else if (k === 'orden') v.forEach(function (c) { b.items.push({ s: 'orden', c: c, p: '', v: 1 }); });
     else b[k] = String(v);
+  });
+  // Si subió fotos de un frente, ese frente se limpió aunque no lo haya marcado.
+  fotos.forEach(function (f) {
+    if (frentes.indexOf(f.frente) >= 0 && !b.items.some(function (i) { return i.s === 'orden' && i.c === f.frente; })) {
+      b.items.push({ s: 'orden', c: f.frente, p: '', v: 1 });
+    }
   });
   // Si anotó cantidades, valen las cantidades aunque haya marcado otra cosa.
   const hayStock = b.items.some(function (i) { return i.s === 'stock' && i.v > 0; });
@@ -438,7 +470,13 @@ function leerRespuesta_(resp, mapa, id) {
     b.fecha = fechaTexto_(new Date(enviado.getTime() - 864e5));
     b.obs = (b.obs + ' [Fecha ajustada al día en que empezó el turno]').trim();
   }
-  return { bruto: b, modo: modo };
+  return { bruto: b, modo: modo, fotos: fotos };
+}
+
+/** Reconoce el frente por el título de la pregunta, sin importar tildes, mayúsculas ni espacios. */
+function frenteDe_(titulo, frentes) {
+  const n = function (s) { return s.normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, ''); };
+  return frentes.filter(function (f) { return n(titulo).indexOf(n(f)) >= 0; })[0] || titulo.trim();
 }
 
 /** El operador ya vio "Reporte recibido", así que el rechazo se avisa por correo al dueño del script. */
@@ -843,9 +881,12 @@ function htmlFotos_(fotos) {
   const celdas = [];
   fotos.slice().sort(function (a, b) { return (a.turno + a.frente) < (b.turno + b.frente) ? -1 : 1; }).slice(0, 36).forEach(function (f) {
     try {
-      const b64 = Utilities.base64Encode(DriveApp.getFileById(f.archivo).getBlob().getBytes());
-      celdas.push('<td style="width:33%;text-align:center;vertical-align:top;padding:4px"><img src="data:image/jpeg;base64,' + b64 +
-        '" style="max-width:215px;max-height:215px"><br>Turno ' + f.turno + ' - ' + esc_(f.frente) + '</td>');
+      // Una foto original del celular pesa demasiado para el PDF: se usa su miniatura.
+      const a = DriveApp.getFileById(f.archivo);
+      const img = a.getSize() <= 6e5 && /^image\/(jpeg|png)$/.test(a.getMimeType()) ? a.getBlob() : a.getThumbnail();
+      celdas.push('<td style="width:33%;text-align:center;vertical-align:top;padding:4px">' + (img ?
+        '<img src="data:' + img.getContentType() + ';base64,' + Utilities.base64Encode(img.getBytes()) + '" style="max-width:215px;max-height:215px">' :
+        '<a href="' + esc_(a.getUrl()) + '">Ver foto en Drive</a>') + '<br>Turno ' + f.turno + ' - ' + esc_(f.frente) + '</td>');
     } catch (e) { console.error('No se pudo leer la foto ' + f.id + ': ' + e); }
   });
   if (!celdas.length) return '';

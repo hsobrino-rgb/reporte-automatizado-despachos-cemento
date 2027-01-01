@@ -20,7 +20,7 @@ const props={},cache={};
 const iter=a=>{let i=0;return{hasNext:()=>i<a.length,next:()=>a[i++]}};
 const archivos={};
 class Folder{constructor(){this.f=[];this.s={}}getUrl(){return'u'}isTrashed(){return false}getId(){return'F'}getFoldersByName(n){return iter(this.s[n]?[this.s[n]]:[])}createFolder(n){return this.s[n]=new Folder()}
- getFilesByName(n){return iter(this.f.filter(x=>x.n===n&&!x.t))}createFile(b){const a={isTrashed(){return !!this.t},n:b.n,html:b.html,getId:()=>a.id,getUrl:()=>'https://drive.google.com/file/d/'+a.id,getBlob:()=>({getBytes:()=>b.bytes}),setTrashed(){this.t=true}};a.id='archivo'+Object.keys(archivos).length;archivos[a.id]=a;this.f.push(a);return a}}
+ getFilesByName(n){return iter(this.f.filter(x=>x.n===n&&!x.t))}createFile(b){const a={isTrashed(){return !!this.t},n:b.n,html:b.html,getId:()=>a.id,getUrl:()=>'https://drive.google.com/file/d/'+a.id,getSize:()=>b.peso||1000,getMimeType:()=>b.tipo||'image/jpeg',getBlob:()=>({getBytes:()=>b.bytes,getContentType:()=>'image/jpeg'}),getThumbnail:()=>b.mini===null?null:({getBytes:()=>[1,2,3],getContentType:()=>'image/png'}),setTrashed(){this.t=true}};a.id='archivo'+Object.keys(archivos).length;archivos[a.id]=a;this.f.push(a);return a}}
 const root=new Folder();
 const fmt=(d)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima'}).format(d);
 const ctx={Date,console:{error:m=>registrar(m)},Logger:{log(){}},

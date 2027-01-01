@@ -20,7 +20,7 @@ No hace falta compartirles la hoja ni la carpeta.
 4. Para el color, en el editor pulsa la **paleta** (Personalizar tema) y elige el color `#2F6AA3`. Google no permite hacerlo por código.
 5. Pruébalo en una ventana de incógnito antes de enviarlo.
 
-El formulario llena la misma hoja, el resumen, el despacho calculado y el PDF. No recibe fotos ni pide PIN:
+El formulario llena la misma hoja, el resumen, el despacho calculado y el PDF. No pide PIN. Las fotos se agregan a mano como preguntas **Subir archivos**, con el nombre del frente en el título; con ellas, Google exige iniciar sesión a quien responde:
 cualquiera que tenga el enlace puede enviar reportes. Los que no se pueden registrar quedan en **Por revisar**
 y te llega un correo. Si cambias **Listas**, ejecuta otra vez `crearFormulario`; el enlace no cambia.
 
