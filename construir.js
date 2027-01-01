@@ -15,7 +15,7 @@ const logo = n => new RegExp('const LOGO_' + n + " = '([^']+)'").exec(logos)[1];
 const servidor = 'const G=crearGoogle(Date,m=>console.error(m));' +
   'const {Logger,PropertiesService,CacheService,LockService,SpreadsheetApp,DriveApp,Utilities}=G.ctx;\n' +
   codigo + '\n' + logos + "\nconfigurar();G.ss.getSheetByName('Config').getRange(2,2).setValue('123456');" +
-  'return {G,api:{iniciar,enviarReporte}};';
+  'return {G,api:{iniciar,enviarReporte,adjuntarFoto,terminarFotos}};';
 const barra = `<style>#demo{background:#fff6dd;border-bottom:1px solid #c98a00;padding:8px 16px;text-align:center;font-size:15px}
 #demo button{padding:6px 12px;margin:4px}#ver{width:min(1100px,calc(100vw - 24px));max-width:none}#ver .t{overflow:auto;max-height:62vh;margin:12px 0}
 #ver table{font-size:13px;width:auto}#ver td,#ver th{white-space:nowrap;text-align:left;padding:4px 10px;border-bottom:1px solid #d5d5da;font-weight:400}
@@ -34,7 +34,7 @@ document.addEventListener('DOMContentLoaded',()=>{const q=i=>document.getElement
    return pdfs().forEach(p=>{const h=document.createElement('p'),i=document.createElement('iframe');h.textContent=p.n;i.title=p.n;i.srcdoc=p.html;q('cont').append(h,i)})}
   const d=G.ss.getSheetByName(n).d,t=document.createElement('table');
   d.forEach((r,i)=>{if(i&&!r.some(x=>x!==''))return;const tr=t.insertRow();(n==='Reportes'?r.slice(0,-1):r).forEach(v=>{const c=document.createElement(i?'td':'th');c.textContent=f(v);tr.append(c)})});q('cont').append(t)}
- ['Resumen diario','PDF diario','Registro','Reportes'].forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>ver(n);q('tabs').append(b)});
+ ['Resumen diario','PDF diario','Registro','Reportes','Fotos'].forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>ver(n);q('tabs').append(b)});
  q('abrir').onclick=()=>{ver('Resumen diario');q('ver').showModal()};q('cerrarVer').onclick=()=>q('ver').close()});`;
 let demo = pagina.replace('<?!= logoPacasmayo ?>', () => logo('PACASMAYO')).replace('<?!= logoManpower ?>', () => logo('MANPOWER'));
 demo = uno(demo, '<meta charset="utf-8">', '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demo - Reporte de Despachos</title>');

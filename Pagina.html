@@ -42,6 +42,11 @@ button:disabled{opacity:.55;cursor:default}
 dialog{border:0;border-radius:10px;padding:20px;width:min(480px,calc(100vw - 24px));max-height:88vh;color:inherit}
 dialog::backdrop{background:rgba(30,30,34,.55)}
 dl{display:grid;grid-template-columns:1fr auto;gap:6px 12px;margin:14px 0}dt{color:var(--gris)}dd{margin:0;font-weight:600;text-align:right}
+.frente{border-top:1px solid var(--linea);padding:12px 0}.frente:last-child{padding-bottom:0}
+.hecho{display:flex;align-items:center;gap:10px;font-weight:600;min-height:32px}.hecho input{width:24px;height:24px;margin:0;accent-color:var(--tinta)}
+.fotos{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.fotos div{width:96px}
+.fotos img{width:96px;height:96px;object-fit:cover;border-radius:6px;display:block}.fotos button{width:96px;padding:6px;font-size:14px;margin-top:4px}
+.subir{display:flex;gap:8px;margin-top:8px}.subir button{flex:1;padding:10px;font-size:15px}
 .bot{display:flex;flex-direction:column;gap:8px;margin-top:16px}
 </style>
 </head>
@@ -143,7 +148,53 @@ function tabla(s, conceptos, subs, cabeceras) {
   }))));
   return t;
 }
+/* ---- Orden y limpieza: casilla y fotos por frente ---- */
+let fotos = []; // { id, frente, datos (base64), subida }
+function limpieza(frente) {
+  const casilla = crear('input', { type: 'checkbox' });
+  Object.assign(casilla.dataset, { s: 'orden', c: frente, p: '' });
+  const lista = crear('div', { className: 'fotos' }), err = crear('p', { className: 'error' }), botones = crear('div', { className: 'subir' });
+  err.setAttribute('role', 'alert');
+  const pintar = () => {
+    const mias = fotos.filter(f => f.frente === frente);
+    lista.replaceChildren(...mias.map((f, i) => crear('div', {}, crear('img', { src: 'data:image/jpeg;base64,' + f.datos, alt: 'Foto ' + (i + 1) + ' de ' + frente }),
+      crear('button', { type: 'button', textContent: 'Quitar', onclick: () => { fotos = fotos.filter(x => x !== f); err.textContent = ''; pintar(); } }))));
+    if (mias.length) casilla.checked = true;
+    casilla.disabled = mias.length > 0; // para desmarcar, primero se quitan las fotos
+    botones.hidden = mias.length >= base.maxFotos;
+    guardar();
+  };
+  const boton = (texto, camara) => {
+    const arch = crear('input', { type: 'file', accept: 'image/*', hidden: true, multiple: !camara });
+    if (camara) arch.setAttribute('capture', 'environment');
+    arch.onchange = async () => {
+      const elegidas = [...arch.files]; arch.value = ''; err.textContent = '';
+      for (const a of elegidas) {
+        if (fotos.filter(f => f.frente === frente).length >= base.maxFotos) { err.textContent = 'Máximo ' + base.maxFotos + ' fotos por frente.'; break; }
+        try { const datos = await reducir(a); fotos.push({ id: nuevoId(), frente, datos }); } catch (e) { err.textContent = 'No se pudo leer esa foto. Prueba con otra.'; }
+      }
+      pintar();
+    };
+    const b = crear('button', { type: 'button', textContent: texto, onclick: () => arch.click() });
+    b.setAttribute('aria-label', texto + ', ' + frente);
+    return [b, arch];
+  };
+  botones.append(...boton('Tomar foto', true), ...boton('Elegir de galería', false));
+  return crear('div', { className: 'frente' }, crear('label', { className: 'hecho' }, casilla, frente), lista, botones, err);
+}
+/** Reduce la foto a 1024 px para que suba rápido con datos móviles. */
+async function reducir(archivo) {
+  const url = URL.createObjectURL(archivo), img = new Image();
+  try {
+    img.src = url; await img.decode();
+    const k = Math.min(1, 1024 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+    const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', .65).split(',')[1];
+  } finally { URL.revokeObjectURL(url); }
+}
 function armar() {
+  fotos = [];
   const L = base.listas, bol = ['Bolsón 083', 'Bolsón 161 (1,5 TM)'];
   const sec = (titulo, nota, ...cont) => crear('section', {}, crear('h2', { textContent: titulo }), crear('p', { className: 'nota', textContent: nota }), ...cont);
   const ubi = crear('select', { id: 'ubicacion' }, ...L['Ubicaciones'].map(u => crear('option', { value: u, textContent: u })));
@@ -154,12 +205,14 @@ function armar() {
       crear('label', { className: 'c', htmlFor: 'ubicacion', textContent: 'Ubicación' }), ubi, tabla('stock', L['Cementos'], base.bolsones, bol)),
     sec('Generación de reprocesos', 'Bolsones que pasaron a reproceso en el turno, según la causa.', tabla('gen', L['Causas de reproceso'], null, ['Bolsones'])),
     sec('Avance de reproceso', 'Bolsones ya reprocesados en el turno.', tabla('avance', ['Avance'])),
-    sec('Personal', 'Número de personas por frente.', tabla('personal', L['Frentes'], base.roles, base.roles)));
+    sec('Personal', 'Número de personas por frente.', tabla('personal', L['Frentes'], base.roles, base.roles)),
+    sec('Orden y limpieza', 'Marca los frentes donde se realizó y adjunta hasta ' + base.maxFotos + ' fotos por frente.', ...L['Frentes de limpieza'].map(limpieza)));
   $('fecha').min = minima(); $('fecha').max = hoy(); $('fecha').value = hoy(); $('cambio').hidden = true;
 }
-const campos = () => [...document.querySelectorAll('#secciones input')];
+const campos = () => [...document.querySelectorAll('#secciones input[data-s]')];
 const turno = () => (document.querySelector('[name=turno]:checked') || {}).value || '';
 function valor(i) { // null = inválido
+  if (i.type === 'checkbox') return i.checked ? 1 : 0;
   const t = i.value.trim();
   if (!t) return 0;
   if (i.dataset.s === 'granel') return /^\d{1,4}([.,]\d{1,2})?$/.test(t) ? Number(t.replace(',', '.')) : null;
@@ -174,7 +227,7 @@ function avisoYa() {
 function guardar() {
   memoria.poner('nombre', $('reporta').value);
   memoria.poner('borrador', JSON.stringify({ id: envioId, fecha: $('fecha').value, turno: turno(), obs: $('obs').value, ubi: $('ubicacion').value,
-    v: campos().filter(i => i.value).map(i => [i.dataset.s, i.dataset.c, i.dataset.p, i.value]) }));
+    v: campos().filter(i => i.type === 'checkbox' ? i.checked : i.value).map(i => [i.dataset.s, i.dataset.c, i.dataset.p, i.value]) }));
 }
 function restaurar() {
   $('reporta').value = memoria.leer('nombre');
@@ -183,7 +236,7 @@ function restaurar() {
   envioId = b.id; $('fecha').value = b.fecha; $('obs').value = b.obs;
   if ([...$('ubicacion').options].some(o => o.value === b.ubi)) $('ubicacion').value = b.ubi;
   const r = document.querySelector('[name=turno][value="' + b.turno + '"]'); if (r) r.checked = true;
-  campos().forEach(i => { const x = b.v.find(v => v[0] === i.dataset.s && v[1] === i.dataset.c && v[2] === i.dataset.p); if (x) i.value = x[3]; });
+  campos().forEach(i => { const x = b.v.find(v => v[0] === i.dataset.s && v[1] === i.dataset.c && v[2] === i.dataset.p); if (x && i.type === 'checkbox') i.checked = true; else if (x) i.value = x[3]; });
 }
 function ajustarFecha() { // ej.: turno C reportado a las 7 am corresponde a ayer
   const mueve = $('fecha').value === hoy() && turno() && noEmpieza(hoy(), turno());
@@ -223,7 +276,8 @@ function revisar(d) {
   const filas = [['Fecha y turno', fechaPe(d.fecha) + ' - ' + d.turno], ['Granel / Bombona', tot('granel') + ' TM'],
     ['Big Bag 083', tot('bigbag', '083')], ['Big Bag 161', tot('bigbag', '161')],
     ['A stock APT 083', tot('stock', '083')], ['A stock APT 161', tot('stock', '161')],
-    ['Reproceso generado', tot('gen')], ['Reproceso avanzado', tot('avance')], ['Personal', tot('personal')]];
+    ['Reproceso generado', tot('gen')], ['Reproceso avanzado', tot('avance')], ['Personal', tot('personal')],
+    ['Orden y limpieza', tot('orden') + (tot('orden') === 1 ? ' frente, ' : ' frentes, ') + fotos.length + (fotos.length === 1 ? ' foto' : ' fotos')]];
   dialogo('Confirma los totales', [crear('dl', {}, ...filas.flatMap(([a, b]) => [crear('dt', { textContent: a }), crear('dd', { textContent: b })]))],
     [['Enviar reporte', () => enviar(d, ''), true], ['Volver a editar', cerrar]]);
 }
@@ -237,20 +291,52 @@ async function enviar(d, modo) {
     ocupado = false;
     if (r.estado === 'existe') {
       return dialogo('Este turno ya tiene reporte', [crear('p', { textContent: 'Lo envió: ' + r.por.join(', ') + '. ¿Qué quieres hacer con el tuyo?' }),
-        crear('p', { className: 'nota', textContent: 'Reemplazar anula todo lo enviado antes en este turno. Sumar agrega tus cantidades a las que ya existen.' })],
+        crear('p', { className: 'nota', textContent: 'Reemplazar anula todo lo enviado antes en este turno, también sus fotos. Sumar agrega tus cantidades a las que ya existen.' })],
         [['Reemplazar el anterior', () => enviar(d, 'reemplazar'), true], ['Sumar al anterior', () => enviar(d, 'sumar')], ['Volver a editar', cerrar]]);
     }
     const k = d.fecha + d.turno;
     base.enviados[k] = modo === 'sumar' ? (base.enviados[k] || []).concat(d.reporta) : [d.reporta];
-    memoria.quitar('borrador'); envioId = nuevoId(); cerrar();
-    $('msgListo').textContent = 'Turno ' + d.turno + ' del ' + fechaPe(d.fecha) + ' registrado. Código: ' + r.id +
-      (r.pdf ? '' : '. Los datos quedaron guardados, pero el PDF no se generó: avisa a Pacasmayo.');
-    $('form').hidden = true; $('listo').hidden = false; scrollTo(0, 0);
+    memoria.quitar('borrador'); envioId = nuevoId();
+    subirFotos(d, r);
   } catch (e) {
     ocupado = false;
     bs.forEach(b => b.disabled = false); bs[0].textContent = txt;
     $('eDlg').textContent = e.message + ' Tus datos siguen aquí; puedes reintentar.';
   }
+}
+/** El reporte ya está guardado: si una foto falla, solo se reintentan las que faltan. */
+async function subirFotos(d, r) {
+  const faltan = fotos.filter(f => !f.subida);
+  if (!fotos.length) return final(d, r, 0);
+  ocupado = true;
+  const avance = crear('p', {});
+  avance.setAttribute('role', 'status');
+  dialogo('Subiendo fotos', [avance], []);
+  try {
+    for (const [i, f] of faltan.entries()) {
+      avance.textContent = 'Foto ' + (i + 1) + ' de ' + faltan.length + '. No cierres la página.';
+      await servidor('adjuntarFoto', pin, r.id, { id: f.id, frente: f.frente, datos: f.datos });
+      f.subida = true;
+    }
+    avance.textContent = 'Generando el PDF…';
+    r.pdf = (await servidor('terminarFotos', pin, r.id)).pdf;
+    final(d, r, 0);
+  } catch (e) {
+    const n = fotos.filter(f => !f.subida).length;
+    dialogo(n ? 'Faltan fotos por subir' : 'Falta actualizar el PDF', [crear('p', { textContent: 'El reporte ya está guardado' + (n ? ', pero faltan ' + n + ' de ' + fotos.length + ' fotos.' : ' con sus fotos.') })],
+      [['Reintentar', () => subirFotos(d, r), true], ['Terminar así', async () => {
+        $('dB').querySelectorAll('button').forEach(b => b.disabled = true);
+        if (n < fotos.length) await servidor('terminarFotos', pin, r.id).then(x => { r.pdf = x.pdf; }, () => { r.pdf = false; });
+        final(d, r, n);
+      }]]);
+    $('eDlg').textContent = e.message;
+  }
+}
+function final(d, r, sinSubir) {
+  ocupado = false; cerrar();
+  $('msgListo').textContent = 'Turno ' + d.turno + ' del ' + fechaPe(d.fecha) + ' registrado. Código: ' + r.id +
+    (r.pdf ? '' : '. Los datos quedaron guardados, pero el PDF no se generó: avisa a Pacasmayo.') + (sinSubir ? ' Quedaron ' + sinSubir + ' fotos sin subir.' : '');
+  $('form').hidden = true; $('listo').hidden = false; scrollTo(0, 0);
 }
 $('otro').onclick = () => {
   const n = $('reporta').value; $('form').reset(); armar(); $('reporta').value = n; avisoYa();

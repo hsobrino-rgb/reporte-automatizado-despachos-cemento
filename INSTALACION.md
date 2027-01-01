@@ -18,14 +18,16 @@ No hace falta compartirles la hoja ni la carpeta.
 - **Resumen diario**: totales por fecha y saldo de reproceso acumulado.
 - **Registro**: una fila por dato, lista para tablas dinámicas. Filtra Estado = VIGENTE.
 - **Reportes**: un renglón por envío. Los reemplazados quedan como ANULADO.
+- **Fotos**: una fila por foto de orden y limpieza, con su enlace. Los archivos están en la carpeta del mes, en `Fotos`.
 - **PDF**: carpeta del mes, un archivo por fecha, se actualiza con cada envío.
 
 ## Cambios
-- Tipos de cemento, mangas, frentes, causas o ubicaciones: pestaña **Listas**.
+- Tipos de cemento, mangas, frentes, causas, ubicaciones o frentes de limpieza: pestaña **Listas**.
 - PIN, pesos, saldo inicial y días permitidos: pestaña **Config**.
 - Para anular un envío: escribe ANULADO en la columna Estado de **Reportes** y ejecuta `rehacerReportes`.
   Anúlalo también en **Registro** si usas esa pestaña para tablas dinámicas.
 - Para editar el código usa `Codigo.gs`, `Logos.gs` y `Pagina.html`, ejecuta `node construir.js` y vuelve a pegar el instalador.
 - Después de pegar código nuevo: Implementar > Gestionar implementaciones > Editar > Nueva versión (conserva el enlace).
+  Ejecuta también `configurar`: agrega a tu hoja las columnas y pestañas nuevas sin borrar nada.
 
 Si no aparece "Cualquier usuario", el administrador de Google Workspace lo tiene bloqueado: pídele habilitarlo.

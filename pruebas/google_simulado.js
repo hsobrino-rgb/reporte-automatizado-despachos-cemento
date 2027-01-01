@@ -15,11 +15,12 @@ class Sheet{constructor(n){this.n=n;this.d=[];this.max=1000}
   offset:(a,b)=>s.getRange(r+a,c+b),
   createTextFinder:t=>({matchEntireCell:()=>({findAll:()=>{const o=[];for(let i=0;i<h;i++)if(String((s.d[r-1+i]||[])[c-1])===t)o.push(s.getRange(r+i,c));return o}})})};return R}}
 const sheets=[new Sheet('Hoja 1')];
-const ss={getId:()=>'S',getUrl:()=>'u',setSpreadsheetTimeZone(){},getSheets:()=>sheets,insertSheet(n){const s=new Sheet(n);sheets.push(s);return s},getSheetByName:n=>sheets.find(s=>s.n===n)};
+const ss={quitar:n=>sheets.splice(sheets.findIndex(s=>s.n===n),1),getId:()=>'S',getUrl:()=>'u',setSpreadsheetTimeZone(){},getSheets:()=>sheets,insertSheet(n){const s=new Sheet(n);sheets.push(s);return s},getSheetByName:n=>sheets.find(s=>s.n===n)};
 const props={},cache={};
 const iter=a=>{let i=0;return{hasNext:()=>i<a.length,next:()=>a[i++]}};
+const archivos={};
 class Folder{constructor(){this.f=[];this.s={}}getUrl(){return'u'}getId(){return'F'}getFoldersByName(n){return iter(this.s[n]?[this.s[n]]:[])}createFolder(n){return this.s[n]=new Folder()}
- getFilesByName(n){return iter(this.f.filter(x=>x.n===n&&!x.t))}createFile(b){this.f.push({n:b.n,html:b.html,setTrashed(){this.t=true}})}}
+ getFilesByName(n){return iter(this.f.filter(x=>x.n===n&&!x.t))}createFile(b){const a={n:b.n,html:b.html,getId:()=>a.id,getUrl:()=>'https://drive.google.com/file/d/'+a.id,getBlob:()=>({getBytes:()=>b.bytes}),setTrashed(){this.t=true}};a.id='archivo'+Object.keys(archivos).length;archivos[a.id]=a;this.f.push(a);return a}}
 const root=new Folder();
 const fmt=(d)=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima'}).format(d);
 const ctx={Date,console:{error:m=>registrar(m)},Logger:{log(){}},
@@ -27,9 +28,10 @@ const ctx={Date,console:{error:m=>registrar(m)},Logger:{log(){}},
  CacheService:{getScriptCache:()=>({get:k=>cache[k]||null,put:(k,v)=>cache[k]=v})},
  LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
  SpreadsheetApp:{create:()=>ss,openById:()=>ss,flush(){}},
- DriveApp:{createFolder:()=>root,getFolderById:()=>root,getFileById:()=>({moveTo(){}})},
+ DriveApp:{createFolder:()=>root,getFolderById:()=>root,getFileById:i=>archivos[i]||{moveTo(){}}},
  Utilities:{formatDate:fmt,parseDate:s=>{const[y,m,d]=s.split('-').map(Number);return new Date(Date.UTC(y,m-1,d,5))},
-  newBlob:h=>({getAs(){if(G.pdfFalla)throw Error('pdf');return{html:h,setName(n){this.n=n;return this}}}})}};
+  base64Decode:s=>Array.from(atob(s),c=>c.charCodeAt(0)<<24>>24),base64Encode:b=>btoa(Array.from(b,x=>String.fromCharCode(x&255)).join('')),
+  newBlob:(h,tipo,n)=>({n,bytes:h,getAs(){if(G.pdfFalla)throw Error('pdf');return{html:h,setName(n){this.n=n;return this}}}})}};
 return Object.assign(G,{ctx,ss,root});
 }
 if(typeof module!=='undefined')module.exports=crearGoogle;

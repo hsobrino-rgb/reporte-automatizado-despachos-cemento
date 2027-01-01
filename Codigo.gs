@@ -17,15 +17,18 @@ const LISTAS = {
   'Mangas': ['Manga central', 'Manga máquina 3', 'Manga máquina 6'],
   'Ubicaciones': ['APT'],
   'Frentes': ['Frente mangas', 'Frente silo metálico', 'Reproceso'],
-  'Causas de reproceso': ['Estiba', 'Lavado', 'Lluvia']
+  'Causas de reproceso': ['Estiba', 'Lavado', 'Lluvia'],
+  'Frentes de limpieza': ['Frente mangas', 'Frente silo metálico', 'Frente silo 6 / 7', 'Frente APT']
 };
+const FOTOS_POR_FRENTE = 3;
 const SECCIONES = {
   granel:   { nombre: 'Granel / Bombona',        unidad: 'TM',       max: 5000 },
   bigbag:   { nombre: 'Despacho Big Bag',        unidad: 'bolsones', max: 2000 },
   stock:    { nombre: 'Despacho Big Bag Stock',  unidad: 'bolsones', max: 2000 },
   personal: { nombre: 'Personal',                unidad: 'personas', max: 100 },
   gen:      { nombre: 'Generación de reprocesos', unidad: 'bolsones', max: 2000 },
-  avance:   { nombre: 'Avance de reproceso',     unidad: 'bolsones', max: 2000 }
+  avance:   { nombre: 'Avance de reproceso',     unidad: 'bolsones', max: 2000 },
+  orden:    { nombre: 'Orden y limpieza',        unidad: 'realizado', max: 1 }
 };
 const COL_REPORTES = ['ID', 'Enviado', 'Fecha', 'Turno', 'Reportado por', 'Estado', 'Granel (TM)',
   'Big Bag 083', 'Big Bag 161', 'Stock 083', 'Stock 161', 'Reproceso generado', 'Reproceso avanzado',
@@ -34,14 +37,17 @@ const COL_REGISTRO = ['ID', 'Fecha', 'Turno', 'Sección', 'Concepto', 'Bolsón /
   'Cantidad', 'Unidad', 'TM', 'Reportado por', 'Estado'];
 const COL_RESUMEN = ['Fecha', 'Turnos reportados', 'Granel (TM)', 'Big Bag 083', 'Big Bag 161',
   'Stock APT 083', 'Stock APT 161', 'Total despachado (bolsones)', 'TM despacho Big Bag (aprox.)',
-  'TM stock APT (aprox.)', 'Reproceso generado', 'Reproceso avanzado', 'Saldo de reproceso'];
+  'TM stock APT (aprox.)', 'Reproceso generado', 'Reproceso avanzado', 'Saldo de reproceso',
+  'Limpiezas realizadas', 'Fotos'];
+const COL_FOTOS = ['ID foto', 'ID reporte', 'Fecha', 'Turno', 'Frente', 'Enlace', 'Reportado por', 'ID archivo'];
 
 /* ---------- Instalación ---------- */
 
 function configurar() {
   const props = PropertiesService.getScriptProperties();
   if (props.getProperty('SS_ID')) {
-    Logger.log('Ya estaba configurado. Registro: ' + libro_().getUrl());
+    completarEstructura_(libro_());
+    Logger.log('Ya estaba configurado; se agregó lo que faltaba. Registro: ' + libro_().getUrl());
     return;
   }
   const carpeta = DriveApp.createFolder(NOMBRE);
@@ -65,11 +71,8 @@ function configurar() {
   registro.getRange('F2:F').setNumberFormat('@');
 
   const listas = ss.insertSheet('Listas');
-  const titulos = Object.keys(LISTAS);
-  encabezar_(listas, titulos);
-  titulos.forEach(function (t, i) {
-    listas.getRange(2, i + 1, LISTAS[t].length, 1).setValues(LISTAS[t].map(function (v) { return [v]; }));
-  });
+  encabezar_(listas, ['Cementos']);
+  completarEstructura_(ss);
 
   const pin = String(100000 + Math.floor(Math.random() * 900000));
   const config = ss.insertSheet('Config');
@@ -85,6 +88,23 @@ function configurar() {
 
   props.setProperties({ SS_ID: ss.getId(), CARPETA_ID: carpeta.getId() });
   Logger.log('LISTO\nCarpeta: ' + carpeta.getUrl() + '\nRegistro: ' + ss.getUrl() + '\nPIN: ' + pin);
+}
+
+/** Agrega las columnas de Listas y la pestaña Fotos que falten, sin tocar lo existente. */
+function completarEstructura_(ss) {
+  const listas = ss.getSheetByName('Listas');
+  let titulos = listas.getDataRange().getValues()[0].filter(String);
+  Object.keys(LISTAS).forEach(function (t) {
+    let c = titulos.indexOf(t);
+    if (c < 0) { titulos = titulos.concat(t); c = titulos.length - 1; encabezar_(listas, titulos); }
+    else if (listas.getLastRow() > 1) return;
+    listas.getRange(2, c + 1, LISTAS[t].length, 1).setValues(LISTAS[t].map(function (v) { return [v]; }));
+  });
+  if (!ss.getSheetByName('Fotos')) {
+    const fotos = ss.insertSheet('Fotos');
+    encabezar_(fotos, COL_FOTOS);
+    fotos.getRange('C2:C').setNumberFormat('dd/mm/yyyy');
+  }
 }
 
 /** Ejecútala a mano si anulas o corriges un reporte en la hoja: rehace el resumen y los PDF recientes. */
@@ -122,7 +142,8 @@ function iniciar(pin) {
     (enviados[k] = enviados[k] || []).push(r.datos.reporta);
   });
   return { listas: listas_(), bolsones: BOLSONES, roles: ROLES, inicio: INICIO_TURNO,
-    ahora: Date.now(), dias: cfg.dias, enviados: enviados };
+    ahora: Date.now(), dias: cfg.dias,
+    maxFotos: FOTOS_POR_FRENTE, enviados: enviados };
 }
 
 /** Guarda un reporte. modo: '' | 'sumar' | 'reemplazar' (cuando el turno ya tiene reporte). */
@@ -134,7 +155,7 @@ function enviarReporte(pin, bruto, modo) {
   try {
     const ss = libro_();
     const hoja = ss.getSheetByName('Reportes');
-    let reportes = leerReportes_();
+    const reportes = leerReportes_();
     const yaGuardado = reportes.some(function (r) { return r.id === d.id; });
 
     if (!yaGuardado) {
@@ -160,17 +181,61 @@ function enviarReporte(pin, bruto, modo) {
     if (d.items.length && !(yaGuardado && filasDe_(registro, d.id).length)) agregar_(registro, detalle_(d));
     SpreadsheetApp.flush();
 
-    // El dato ya está guardado: un fallo aquí no debe hacer que el operador reenvíe.
-    let pdf = true;
-    try {
-      reportes = leerReportes_();
-      escribirResumen_(reportes, cfg);
-      crearPdf_(d.fecha, reportes, cfg);
-    } catch (e) {
-      pdf = false;
-      console.error('Reporte ' + d.id + ' guardado, pero falló el resumen o el PDF: ' + e);
-    }
-    return { estado: 'ok', id: d.id, pdf: pdf };
+    // El dato ya está guardado: un fallo del resumen o el PDF no debe hacer que el operador reenvíe.
+    return { estado: 'ok', id: d.id, pdf: publicar_(d.id, d.fecha, cfg) };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Rehace resumen y PDF. Devuelve false si falló. */
+function publicar_(id, fecha, cfg) {
+  try {
+    const reportes = leerReportes_();
+    escribirResumen_(reportes, cfg);
+    crearPdf_(fecha, reportes, cfg);
+    return true;
+  } catch (e) {
+    console.error('Reporte ' + id + ' guardado, pero falló el resumen o el PDF: ' + e);
+    return false;
+  }
+}
+
+/** Guarda una foto (JPEG en base64) de un reporte ya enviado. Reintentar la misma foto no la duplica. */
+function adjuntarFoto(pin, idReporte, foto) {
+  validarPin_(pin);
+  const id = String(foto && foto.id || ''), frente = String(foto && foto.frente || ''), b64 = String(foto && foto.datos || '');
+  if (!/^[A-Za-z0-9-]{8,40}$/.test(id)) throw new Error('Foto inválida.');
+  if (b64.length > 2e6) throw new Error('La foto es demasiado pesada.');
+  const bytes = Utilities.base64Decode(b64);
+  if ((bytes[0] & 255) !== 0xFF || (bytes[1] & 255) !== 0xD8) throw new Error('El archivo no es una foto válida.');
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) throw new Error('El sistema está ocupado. Vuelve a intentar en unos segundos.');
+  try {
+    const d = reporteVigente_(idReporte);
+    if (!d.items.some(function (i) { return i.s === 'orden' && i.c === frente; })) throw new Error('Ese frente no está en el reporte.');
+    const previas = leerFotos_().filter(function (f) { return f.reporte === d.id && f.frente === frente; });
+    if (previas.some(function (f) { return f.id === id; })) return true;
+    if (previas.length >= FOTOS_POR_FRENTE) throw new Error('Máximo ' + FOTOS_POR_FRENTE + ' fotos por frente.');
+    const nombre = d.fecha + ' Turno ' + d.turno + ' - ' + frente.replace(/\s*\/\s*/g, '-') + ' - ' + id + '.jpg';
+    const archivo = subcarpeta_(carpetaMes_(d.fecha), 'Fotos').createFile(Utilities.newBlob(bytes, 'image/jpeg', nombre));
+    agregar_(libro_().getSheetByName('Fotos'), [[id, d.id, aFecha_(d.fecha), d.turno, seguro_(frente), archivo.getUrl(),
+      seguro_(d.reporta), archivo.getId()]]);
+    return true;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Se llama al terminar de subir fotos, para incluirlas en el resumen y el PDF. */
+function terminarFotos(pin, idReporte) {
+  const cfg = validarPin_(pin);
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) throw new Error('El sistema está ocupado. Vuelve a intentar en unos segundos.');
+  try {
+    SpreadsheetApp.flush();
+    const d = reporteVigente_(idReporte);
+    return { pdf: publicar_(d.id, d.fecha, cfg) };
   } finally {
     lock.releaseLock();
   }
@@ -211,7 +276,7 @@ function validar_(b, cfg) {
 
   const L = listas_();
   const conceptos = { granel: L['Mangas'], bigbag: L['Cementos'], stock: L['Cementos'], personal: L['Frentes'],
-    gen: L['Causas de reproceso'], avance: ['Avance'] };
+    gen: L['Causas de reproceso'], avance: ['Avance'], orden: L['Frentes de limpieza'] };
   const subtipos = { bigbag: BOLSONES, stock: BOLSONES, personal: ROLES };
   const vistos = {};
   (Array.isArray(b.items) ? b.items : []).forEach(function (i) {
@@ -276,6 +341,18 @@ function leerReportes_() {
   return r;
 }
 
+function reporteVigente_(id) {
+  const r = leerReportes_().filter(function (x) { return x.id === String(id) && x.estado === 'VIGENTE'; })[0];
+  if (!r) throw new Error('El reporte no existe o fue reemplazado.');
+  return r.datos;
+}
+
+function leerFotos_() {
+  return libro_().getSheetByName('Fotos').getDataRange().getValues().slice(1)
+    .filter(function (f) { return f[0]; })
+    .map(function (f) { return { id: String(f[0]), reporte: String(f[1]), turno: f[3], frente: String(f[4]), archivo: String(f[7]) }; });
+}
+
 function detalle_(d) {
   return d.items.map(function (i) {
     const esBolson = i.s === 'bigbag' || i.s === 'stock';
@@ -307,7 +384,7 @@ function asegurarFilas_(hoja, necesarias) {
 }
 
 function totales_(d) {
-  const t = { granel: 0, bb: { '083': 0, '161': 0 }, st: { '083': 0, '161': 0 }, gen: 0, avance: 0, personal: 0 };
+  const t = { granel: 0, bb: { '083': 0, '161': 0 }, st: { '083': 0, '161': 0 }, gen: 0, avance: 0, personal: 0, orden: 0 };
   d.items.forEach(function (i) {
     if (i.s === 'bigbag') t.bb[i.p] += i.v;
     else if (i.s === 'stock') t.st[i.p] += i.v;
@@ -323,10 +400,12 @@ function tmBigBag_(n083, n161, pesos) {
 }
 
 function escribirResumen_(reportes, cfg) {
-  const dias = {};
+  const dias = {}, porReporte = {};
+  leerFotos_().forEach(function (f) { porReporte[f.reporte] = (porReporte[f.reporte] || 0) + 1; });
   reportes.forEach(function (r) {
     if (r.estado !== 'VIGENTE') return;
-    const f = dias[r.datos.fecha] = dias[r.datos.fecha] || { turnos: {}, items: [] };
+    const f = dias[r.datos.fecha] = dias[r.datos.fecha] || { turnos: {}, items: [], fotos: 0 };
+    f.fotos += porReporte[r.id] || 0;
     f.turnos[r.datos.turno] = true;
     f.items = f.items.concat(r.datos.items);
   });
@@ -336,7 +415,7 @@ function escribirResumen_(reportes, cfg) {
     saldo += t.gen - t.avance;
     return [aFecha_(k), Object.keys(dias[k].turnos).sort().join(', '), t.granel, t.bb['083'], t.bb['161'],
       t.st['083'], t.st['161'], t.bb['083'] + t.bb['161'], tmBigBag_(t.bb['083'], t.bb['161'], cfg.pesos),
-      tmBigBag_(t.st['083'], t.st['161'], cfg.pesos), t.gen, t.avance, saldo];
+      tmBigBag_(t.st['083'], t.st['161'], cfg.pesos), t.gen, t.avance, saldo, t.orden, dias[k].fotos];
   });
   const hoja = libro_().getSheetByName('Resumen diario');
   encabezar_(hoja, COL_RESUMEN);
@@ -347,13 +426,18 @@ function escribirResumen_(reportes, cfg) {
 
 /* ---------- PDF diario ---------- */
 
+function subcarpeta_(padre, nombre) {
+  const it = padre.getFoldersByName(nombre);
+  return it.hasNext() ? it.next() : padre.createFolder(nombre);
+}
+function carpetaMes_(fecha) {
+  return subcarpeta_(DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('CARPETA_ID')), fecha.slice(0, 7));
+}
+
 /** Un PDF por fecha con los tres turnos; cada envío nuevo lo reemplaza. */
 function crearPdf_(fecha, reportes, cfg) {
   const nombre = 'Reporte_' + fecha + '.pdf';
-  const raiz = DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('CARPETA_ID'));
-  const mes = fecha.slice(0, 7);
-  const sub = raiz.getFoldersByName(mes);
-  const carpeta = sub.hasNext() ? sub.next() : raiz.createFolder(mes);
+  const carpeta = carpetaMes_(fecha);
   const delDia = reportes.filter(function (r) { return r.estado === 'VIGENTE' && r.datos.fecha === fecha; });
   const viejos = [];
   const it = carpeta.getFilesByName(nombre);
@@ -413,15 +497,22 @@ function htmlPdf_(fecha, datos, cfg) {
   const kpi = function (t, v) { return '<td class="k"><b>' + v + '</b><br>' + t + '</td>'; };
   const ubic = datos.map(function (d) { return d.ubicacion; })
     .filter(function (u, i, a) { return u && a.indexOf(u) === i; }).join(', ');
+  const fotos = leerFotos_().filter(function (f) { return datos.some(function (d) { return d.id === f.reporte; }); });
+  const limpieza = conceptos('orden', L['Frentes de limpieza']).map(function (c) {
+    return '<tr><td class="n">' + esc_(c) + '</td>' + TURNOS.map(function (t) {
+      const k = fotos.filter(function (f) { return f.frente === c && f.turno === t; }).length;
+      return '<td>' + (suma('orden', c, null, t) ? 'Sí' + (k ? ' (' + k + (k > 1 ? ' fotos)' : ' foto)') : '') : '-') + '</td>';
+    }).join('') + '</tr>';
+  }).join('');
   const faltan = TURNOS.filter(function (t) { return !datos.some(function (d) { return d.turno === t; }); });
 
   return '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
     '@page{size:A4;margin:9mm}body{font-family:Arial,sans-serif;font-size:8pt;color:#2f2d30;margin:0}' +
-    'table{width:100%;border-collapse:collapse}h1{font-size:14pt;margin:8px 0 2px}' +
-    'h2{font-size:10pt;margin:8px 0 2px;page-break-after:avoid}table.g th{color:#2f2d30;border-bottom:2px solid #2f2d30;font-size:7.5pt;padding:2px}' +
-    'table.g td{border-bottom:1px solid #d9d9dc;text-align:center;padding:2px}' +
+    'table{width:100%;border-collapse:collapse}h1{font-size:13pt;margin:4px 0 2px}p{margin:3px 0 5px}' +
+    'h2{font-size:10pt;margin:5px 0 1px;page-break-after:avoid}table.g th{color:#2f2d30;border-bottom:2px solid #2f2d30;font-size:7.5pt;padding:2px}' +
+    'table.g td{border-bottom:1px solid #d9d9dc;text-align:center;padding:1px 2px}' +
     'table.g .n{text-align:left;width:24%}tr.t td{font-weight:bold;background:#f1f1f3}' +
-    '.k{border:1px solid #d9d9dc;text-align:center;padding:6px;font-size:7.5pt;width:16%}.k b{font-size:14pt}' +
+    '.k{border:1px solid #d9d9dc;text-align:center;padding:4px;font-size:7.5pt;width:16%}.k b{font-size:14pt}' +
     '</style></head><body><table><tr><td><img src="' + LOGO_PACASMAYO + '" width="150"></td>' +
     '<td style="text-align:right"><img src="' + LOGO_MANPOWER + '" width="64"></td></tr></table>' +
     '<h1>Reporte diario de despachos y reprocesos</h1><p>Fecha: <b>' + fecha.split('-').reverse().join('/') + '</b>' +
@@ -436,11 +527,32 @@ function htmlPdf_(fecha, datos, cfg) {
     simple('Generación de reprocesos (bolsones)', 'gen', L['Causas de reproceso']) +
     simple('Avance de reproceso (bolsones)', 'avance', ['Avance']) +
     doble('Personal', 'personal', L['Frentes'], ROLES, ['Oper.', 'Ayud.', 'Ay. bomb.']) +
+    '<h2>Orden y limpieza</h2><table class="g"><tr><th class="n">Frente</th>' +
+    TURNOS.map(function (t) { return th('Turno ' + t); }).join('') + '</tr>' + limpieza + '</table>' +
     '<h2>Reportado por</h2><table class="g">' + datos.slice().sort(function (a, b) { return a.turno < b.turno ? -1 : 1; })
       .map(function (d) {
         return '<tr><td style="width:12%">Turno ' + d.turno + '</td><td class="n">' + esc_(d.reporta) +
           '</td><td style="text-align:left">' + (esc_(d.obs) || '-') + '</td></tr>';
-      }).join('') + '</table></body></html>';
+      }).join('') + '</table>' + htmlFotos_(fotos) + '</body></html>';
+}
+
+/** Fotos en filas de tres, Se limita a 36 para no exceder lo que Google convierte a PDF. */
+function htmlFotos_(fotos) {
+  const celdas = [];
+  fotos.slice().sort(function (a, b) { return (a.turno + a.frente) < (b.turno + b.frente) ? -1 : 1; }).slice(0, 36).forEach(function (f) {
+    try {
+      const b64 = Utilities.base64Encode(DriveApp.getFileById(f.archivo).getBlob().getBytes());
+      celdas.push('<td style="width:33%;text-align:center;vertical-align:top;padding:4px"><img src="data:image/jpeg;base64,' + b64 +
+        '" style="max-width:215px;max-height:215px"><br>Turno ' + f.turno + ' - ' + esc_(f.frente) + '</td>');
+    } catch (e) { console.error('No se pudo leer la foto ' + f.id + ': ' + e); }
+  });
+  if (!celdas.length) return '';
+  let filas = '';
+  for (let i = 0; i < celdas.length; i += 3) {
+    filas += '<tr style="page-break-inside:avoid">' + celdas.slice(i, i + 3).join('') + '<td></td>'.repeat(Math.max(0, i + 3 - celdas.length)) + '</tr>';
+  }
+  return '<h2>Fotos de orden y limpieza</h2><table>' + filas + '</table>' +
+    (fotos.length > 36 ? '<p>Hay más fotos en la carpeta de Drive.</p>' : '');
 }
 
 /* ---------- Utilitarios ---------- */
