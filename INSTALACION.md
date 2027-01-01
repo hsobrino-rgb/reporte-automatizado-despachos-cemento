@@ -16,7 +16,9 @@ No hace falta compartirles la hoja ni la carpeta.
 
 ## Uso diario
 - **Resumen diario**: totales por fecha y saldo de reproceso acumulado.
+- **Por turno**: producción y stock de cada turno, para comparar turnos.
 - **Registro**: una fila por dato, lista para tablas dinámicas. Filtra Estado = VIGENTE.
+  No sumes las filas de Stock: son conteos. Para el stock usa Resumen diario o Por turno.
 - **Reportes**: un renglón por envío. Los reemplazados quedan como ANULADO.
 - **Fotos**: una fila por foto de orden y limpieza, con su enlace. Los archivos están en la carpeta del mes, en `Fotos`.
 - **PDF**: carpeta del mes, un archivo por fecha, se actualiza con cada envío.

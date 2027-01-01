@@ -34,7 +34,7 @@ document.addEventListener('DOMContentLoaded',()=>{const q=i=>document.getElement
    return pdfs().forEach(p=>{const h=document.createElement('p'),i=document.createElement('iframe');h.textContent=p.n;i.title=p.n;i.srcdoc=p.html;q('cont').append(h,i)})}
   const d=G.ss.getSheetByName(n).d,t=document.createElement('table');
   d.forEach((r,i)=>{if(i&&!r.some(x=>x!==''))return;const tr=t.insertRow();(n==='Reportes'?r.slice(0,-1):r).forEach(v=>{const c=document.createElement(i?'td':'th');c.textContent=f(v);tr.append(c)})});q('cont').append(t)}
- ['Resumen diario','PDF diario','Registro','Reportes','Fotos'].forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>ver(n);q('tabs').append(b)});
+ ['Resumen diario','Por turno','PDF diario','Registro','Reportes','Fotos'].forEach(n=>{const b=document.createElement('button');b.type='button';b.textContent=n;b.onclick=()=>ver(n);q('tabs').append(b)});
  q('abrir').onclick=()=>{ver('Resumen diario');q('ver').showModal()};q('cerrarVer').onclick=()=>q('ver').close()});`;
 let demo = pagina.replace('<?!= logoPacasmayo ?>', () => logo('PACASMAYO')).replace('<?!= logoManpower ?>', () => logo('MANPOWER'));
 demo = uno(demo, '<meta charset="utf-8">', '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Demo - Reporte de Despachos</title>');

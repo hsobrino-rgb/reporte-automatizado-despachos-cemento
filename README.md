@@ -1,7 +1,7 @@
 # reporte-automatizado-despachos-cemento
 
 Formulario web en Google Apps Script para que el personal contratista registre por turno los despachos de cemento
-(granel, bombona y big bag), el stock en APT, los reprocesos y el personal. Guarda los datos en Google Sheets y
+(granel y bombona), la producción de big bag, su stock en APT, los reprocesos y el personal. Guarda los datos en Google Sheets y
 genera un PDF diario en Google Drive.
 
 - `Codigo.gs`, `Logos.gs`, `Pagina.html`: el proyecto de Apps Script.

@@ -200,9 +200,10 @@ function armar() {
   const ubi = crear('select', { id: 'ubicacion' }, ...L['Ubicaciones'].map(u => crear('option', { value: u, textContent: u })));
   $('secciones').replaceChildren(
     sec('Granel / Bombona', 'Toneladas despachadas por manga.', tabla('granel', L['Mangas'], null, ['Toneladas'])),
-    sec('Despacho Big Bag', 'Cantidad de bolsones por tipo de cemento.', tabla('bigbag', L['Cementos'], base.bolsones, bol)),
-    sec('Despacho Big Bag Stock', 'Bolsones llevados al almacén en el turno. No se suman al despacho.',
-      crear('label', { className: 'c', htmlFor: 'ubicacion', textContent: 'Ubicación' }), ubi, tabla('stock', L['Cementos'], base.bolsones, bol)),
+    sec('Producción Big Bag', 'Bolsones producidos en este turno, por tipo de cemento.', tabla('bigbag', L['Cementos'], base.bolsones, bol)),
+    sec('Stock Big Bag', 'Bolsones que quedan de turnos anteriores. Cuéntalos en el almacén y no incluyas los producidos en este turno.',
+      crear('label', { className: 'c', htmlFor: 'ubicacion', textContent: 'Ubicación' }), ubi, tabla('stock', L['Cementos'], base.bolsones, bol),
+      crear('label', { className: 'hecho', style: 'margin-top:10px' }, crear('input', { type: 'checkbox', id: 'sinStock' }), 'Conté y no queda stock')),
     sec('Generación de reprocesos', 'Bolsones que pasaron a reproceso en el turno, según la causa.', tabla('gen', L['Causas de reproceso'], null, ['Bolsones'])),
     sec('Avance de reproceso', 'Bolsones ya reprocesados en el turno.', tabla('avance', ['Avance'])),
     sec('Personal', 'Número de personas por frente.', tabla('personal', L['Frentes'], base.roles, base.roles)),
@@ -226,14 +227,14 @@ function avisoYa() {
 }
 function guardar() {
   memoria.poner('nombre', $('reporta').value);
-  memoria.poner('borrador', JSON.stringify({ id: envioId, fecha: $('fecha').value, turno: turno(), obs: $('obs').value, ubi: $('ubicacion').value,
+  memoria.poner('borrador', JSON.stringify({ id: envioId, fecha: $('fecha').value, turno: turno(), obs: $('obs').value, ubi: $('ubicacion').value, sinStock: $('sinStock').checked,
     v: campos().filter(i => i.type === 'checkbox' ? i.checked : i.value).map(i => [i.dataset.s, i.dataset.c, i.dataset.p, i.value]) }));
 }
 function restaurar() {
   $('reporta').value = memoria.leer('nombre');
   let b; try { b = JSON.parse(memoria.leer('borrador')); } catch (e) { return; }
   if (b.fecha < minima() || b.fecha > hoy()) return memoria.quitar('borrador');
-  envioId = b.id; $('fecha').value = b.fecha; $('obs').value = b.obs;
+  envioId = b.id; $('fecha').value = b.fecha; $('obs').value = b.obs; $('sinStock').checked = b.sinStock === true;
   if ([...$('ubicacion').options].some(o => o.value === b.ubi)) $('ubicacion').value = b.ubi;
   const r = document.querySelector('[name=turno][value="' + b.turno + '"]'); if (r) r.checked = true;
   campos().forEach(i => { const x = b.v.find(v => v[0] === i.dataset.s && v[1] === i.dataset.c && v[2] === i.dataset.p); if (x && i.type === 'checkbox') i.checked = true; else if (x) i.value = x[3]; });
@@ -245,7 +246,7 @@ function ajustarFecha() { // ej.: turno C reportado a las 7 am corresponde a aye
   $('fecha').value = fechaLima(1);
   $('cambio').textContent = 'El turno ' + turno() + ' de hoy aún no empieza. Se puso la fecha de ayer, ' + fechaPe(fechaLima(1)) + '.';
 }
-$('form').addEventListener('input', e => { if (e.target.name === 'turno') ajustarFecha(); if (e.target.dataset.s) marcar(e.target); error(''); avisoYa(); guardar(); });
+$('form').addEventListener('input', e => { if (e.target.name === 'turno') ajustarFecha(); if (e.target.dataset.s) marcar(e.target); if (e.target.dataset.s === 'stock' && valor(e.target)) $('sinStock').checked = false; error(''); avisoYa(); guardar(); });
 function error(m, foco) { $('eForm').textContent = m; $('eForm').hidden = !m; if (foco) { foco.focus(); foco.scrollIntoView({ block: 'center' }); } }
 
 /* ---- Revisión y envío ---- */
@@ -259,9 +260,11 @@ $('form').onsubmit = e => {
   const mal = campos().filter(marcar)[0];
   if (mal) return error(mal.dataset.s === 'granel' ? 'Usa solo números, con máximo 2 decimales y sin separador de miles.' : 'Usa solo números enteros.', mal);
   const items = campos().map(i => ({ s: i.dataset.s, c: i.dataset.c, p: i.dataset.p, v: valor(i) })).filter(i => i.v > 0);
-  if (!items.length && !$('obs').value.trim()) return error('No hay datos. Si no hubo movimiento, indícalo en Observaciones.', $('obs'));
+  const sinStock = $('sinStock').checked;
+  if (sinStock && items.some(i => i.s === 'stock')) return error('Marcaste que no queda stock, pero hay cantidades en esa sección.', $('sinStock'));
+  if (!items.length && !sinStock && !$('obs').value.trim()) return error('No hay datos. Si no hubo movimiento, indícalo en Observaciones.', $('obs'));
   error('');
-  revisar({ id: envioId, fecha: f, turno: turno(), reporta: $('reporta').value, obs: $('obs').value, ubicacion: $('ubicacion').value, items });
+  revisar({ id: envioId, fecha: f, turno: turno(), reporta: $('reporta').value, obs: $('obs').value, ubicacion: $('ubicacion').value, sinStock, items });
 };
 function dialogo(titulo, contenido, botones) {
   $('dT').textContent = titulo; $('dC').replaceChildren(...contenido); $('eDlg').textContent = '';
@@ -274,8 +277,8 @@ const fechaPe = f => f.split('-').reverse().join('/');
 function revisar(d) {
   const tot = (s, p) => Math.round(d.items.filter(i => i.s === s && (!p || i.p === p)).reduce((a, i) => a + i.v, 0) * 100) / 100;
   const filas = [['Fecha y turno', fechaPe(d.fecha) + ' - ' + d.turno], ['Granel / Bombona', tot('granel') + ' TM'],
-    ['Big Bag 083', tot('bigbag', '083')], ['Big Bag 161', tot('bigbag', '161')],
-    ['A stock APT 083', tot('stock', '083')], ['A stock APT 161', tot('stock', '161')],
+    ['Producción 083', tot('bigbag', '083')], ['Producción 161', tot('bigbag', '161')],
+    ...(d.sinStock || tot('stock') ? [['Stock 083', tot('stock', '083')], ['Stock 161', tot('stock', '161')]] : [['Stock', 'Sin conteo']]),
     ['Reproceso generado', tot('gen')], ['Reproceso avanzado', tot('avance')], ['Personal', tot('personal')],
     ['Orden y limpieza', tot('orden') + (tot('orden') === 1 ? ' frente, ' : ' frentes, ') + fotos.length + (fotos.length === 1 ? ' foto' : ' fotos')]];
   dialogo('Confirma los totales', [crear('dl', {}, ...filas.flatMap(([a, b]) => [crear('dt', { textContent: a }), crear('dd', { textContent: b })]))],
@@ -291,7 +294,7 @@ async function enviar(d, modo) {
     ocupado = false;
     if (r.estado === 'existe') {
       return dialogo('Este turno ya tiene reporte', [crear('p', { textContent: 'Lo envió: ' + r.por.join(', ') + '. ¿Qué quieres hacer con el tuyo?' }),
-        crear('p', { className: 'nota', textContent: 'Reemplazar anula todo lo enviado antes en este turno, también sus fotos. Sumar agrega tus cantidades a las que ya existen.' })],
+        crear('p', { className: 'nota', textContent: 'Reemplazar anula todo lo enviado antes en este turno, también sus fotos. Sumar agrega tus cantidades a las que ya existen, salvo el stock: ahí vale tu conteo si lo llenaste.' })],
         [['Reemplazar el anterior', () => enviar(d, 'reemplazar'), true], ['Sumar al anterior', () => enviar(d, 'sumar')], ['Volver a editar', cerrar]]);
     }
     const k = d.fecha + d.turno;

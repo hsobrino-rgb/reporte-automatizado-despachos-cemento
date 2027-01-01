@@ -21,10 +21,19 @@ assert.equal(run('enviarReporte',pin,R({fecha:dia(-1)}),'').estado,'existe');
 assert.equal(run('enviarReporte',pin,R({fecha:dia(-1),items:[{s:'avance',c:'Avance',v:3}]}),'sumar').estado,'ok');
 let z=S('Resumen diario')[1];assert.deepEqual(z.slice(1),['A',0,0,0,0,4,0,0,6,8,3,5,0,0]);
 run('enviarReporte',pin,R({fecha:dia(-1),items:[{s:'bigbag',c:'GU',p:'083',v:7}]}),'reemplazar');
-z=S('Resumen diario')[1];assert.deepEqual(z.slice(1),['A',0,7,0,0,0,7,10.85,0,0,0,0,0,0]);
+z=S('Resumen diario')[1];assert.deepEqual(z.slice(1),['A',0,7,0,'','',7,10.85,'',0,0,0,0,0]);
 assert.deepEqual(S('Registro').slice(1).map(r=>r[11]),['ANULADO','ANULADO','ANULADO','VIGENTE']);
 G.pdfFalla=true;let q=run('enviarReporte',pin,R({fecha:dia(-2)}),'');assert.equal(q.pdf,false);G.pdfFalla=false;
 run('rehacerReportes');bad(/no empieza/,pin,R({turno:'C'}),'');
+{// stock: conteo, no suma
+const f=dia(-4),fila=()=>S('Resumen diario').find(x=>+x[0]===+new Date(f+'T00:00:00-05:00')),st=v=>({s:'stock',c:'I',p:'161',v}),pr=v=>({s:'bigbag',c:'I',p:'161',v});
+run('enviarReporte',pin,R({fecha:f,turno:'A',items:[pr(10),st(20)]}),'');run('enviarReporte',pin,R({fecha:f,turno:'B',items:[pr(5),st(12)]}),'');
+assert.deepEqual(fila().slice(3,10),[0,15,0,12,15,22.5,18]);
+run('enviarReporte',pin,R({fecha:f,turno:'C',items:[pr(3)]}),'');assert.equal(fila()[6],12);assert.equal(fila()[4],18); // C no contó
+run('enviarReporte',pin,R({fecha:f,turno:'B',items:[pr(1),st(9)]}),'sumar');assert.equal(fila()[6],9);assert.equal(fila()[4],19);
+run('enviarReporte',pin,R({fecha:f,turno:'C',items:[],sinStock:true}),'sumar');assert.equal(fila()[6],0);
+assert.deepEqual(S('Por turno').filter(x=>+x[0]===+fila()[0]).map(x=>[x[1],x[5],x[9]]),[['A',10,20],['B',6,9],['C',3,0]]);
+bad(/no quedó stock/,pin,R({sinStock:true,items:[st(1)]}),'');}
 {// fotos
 const fr='Frente silo 6 / 7',jpg=Buffer.from([255,216,255,1]).toString('base64'),r=R({fecha:dia(-3),items:[{s:'orden',c:fr,v:1}]});
 run('enviarReporte',pin,r,'');const F=(id,f=fr,d=jpg)=>run('adjuntarFoto',pin,r.id,{id,frente:f,datos:d});
@@ -57,6 +66,7 @@ let falla=0;
  await p.reload();await p.waitForSelector('#form:not([hidden])');assert.equal(await p.inputValue('input[data-c="ULTRA-ARM"][data-p="083"]'),'14');
  await p.screenshot({path:T+'3.png',fullPage:true});
  assert.equal(await p.evaluate(()=>document.documentElement.scrollWidth),390);
+ await p.fill('input[data-s="stock"][data-c="MS"][data-p="161"]','');await p.check('#sinStock');await f('stock','MS','161','6');assert.equal(await p.isChecked('#sinStock'),false);
  const gal=n=>p.locator('.frente').nth(n).locator('input[type=file]').nth(1);
  await gal(0).setInputFiles({name:'x.jpg',mimeType:'image/jpeg',buffer:Buffer.from('no')});await p.waitForFunction(()=>/No se pudo/.test(document.querySelector('.frente .error').textContent));
  await gal(0).setInputFiles([1,2,3,4].map(arch));await p.waitForFunction(()=>/Máximo/.test(document.querySelector('.frente .error').textContent));await p.locator('.frente').nth(0).locator('.fotos button').first().click();await gal(2).setInputFiles([arch(1)]);await p.waitForFunction(()=>document.querySelectorAll('.fotos img').length===3);

@@ -23,8 +23,8 @@ const LISTAS = {
 const FOTOS_POR_FRENTE = 3;
 const SECCIONES = {
   granel:   { nombre: 'Granel / Bombona',        unidad: 'TM',       max: 5000 },
-  bigbag:   { nombre: 'Despacho Big Bag',        unidad: 'bolsones', max: 2000 },
-  stock:    { nombre: 'Despacho Big Bag Stock',  unidad: 'bolsones', max: 2000 },
+  bigbag:   { nombre: 'Producción Big Bag',      unidad: 'bolsones', max: 2000 },
+  stock:    { nombre: 'Stock Big Bag en APT',    unidad: 'bolsones', max: 2000 },
   personal: { nombre: 'Personal',                unidad: 'personas', max: 100 },
   gen:      { nombre: 'Generación de reprocesos', unidad: 'bolsones', max: 2000 },
   avance:   { nombre: 'Avance de reproceso',     unidad: 'bolsones', max: 2000 },
@@ -35,10 +35,12 @@ const COL_REPORTES = ['ID', 'Enviado', 'Fecha', 'Turno', 'Reportado por', 'Estad
   'Personal', 'Observaciones', 'Datos (no editar)'];
 const COL_REGISTRO = ['ID', 'Fecha', 'Turno', 'Sección', 'Concepto', 'Bolsón / Rol', 'Ubicación',
   'Cantidad', 'Unidad', 'TM', 'Reportado por', 'Estado'];
-const COL_RESUMEN = ['Fecha', 'Turnos reportados', 'Granel (TM)', 'Big Bag 083', 'Big Bag 161',
-  'Stock APT 083', 'Stock APT 161', 'Total despachado (bolsones)', 'TM despacho Big Bag (aprox.)',
+const COL_RESUMEN = ['Fecha', 'Turnos reportados', 'Granel (TM)', 'Producción 083', 'Producción 161',
+  'Stock APT 083 (último conteo)', 'Stock APT 161 (último conteo)', 'Total producido (bolsones)', 'TM producción Big Bag (aprox.)',
   'TM stock APT (aprox.)', 'Reproceso generado', 'Reproceso avanzado', 'Saldo de reproceso',
   'Limpiezas realizadas', 'Fotos'];
+const COL_TURNOS = ['Fecha', 'Turno', 'Reportado por', 'Granel (TM)', 'Producción 083', 'Producción 161',
+  'Total producido (bolsones)', 'TM producción Big Bag (aprox.)', 'Stock APT 083', 'Stock APT 161', 'TM stock APT (aprox.)'];
 const COL_FOTOS = ['ID foto', 'ID reporte', 'Fecha', 'Turno', 'Frente', 'Enlace', 'Reportado por', 'ID archivo'];
 
 /* ---------- Instalación ---------- */
@@ -260,7 +262,7 @@ function validar_(b, cfg) {
   const d = {
     id: String(b.id || ''), fecha: String(b.fecha || ''), turno: String(b.turno || ''),
     reporta: String(b.reporta || '').trim().slice(0, 80), obs: String(b.obs || '').trim().slice(0, 500),
-    ubicacion: '', items: [], pesos: cfg.pesos
+    ubicacion: '', items: [], pesos: cfg.pesos, conteo: b.sinStock === true
   };
   if (!/^[A-Za-z0-9-]{8,40}$/.test(d.id)) throw new Error('Identificador de envío inválido. Recarga la página.');
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d.fecha) || fechaTexto_(aFecha_(d.fecha)) !== d.fecha) throw new Error('Fecha inválida.');
@@ -294,10 +296,12 @@ function validar_(b, cfg) {
     if (v > 0) d.items.push({ s: s, c: c, p: p, v: Math.round(v * 100) / 100 });
   });
   if (d.items.some(function (i) { return i.s === 'stock'; })) {
+    if (d.conteo) throw new Error('Marcaste que no quedó stock en APT, pero hay cantidades en esa sección.');
+    d.conteo = true;
     d.ubicacion = String(b.ubicacion || '');
     if (L['Ubicaciones'].indexOf(d.ubicacion) < 0) throw new Error('Selecciona la ubicación del stock.');
   }
-  if (!d.items.length && !d.obs) throw new Error('No hay datos. Si no hubo movimiento, indícalo en Observaciones.');
+  if (!d.items.length && !d.obs && !d.conteo) throw new Error('No hay datos. Si no hubo movimiento, indícalo en Observaciones.');
   return d;
 }
 
@@ -393,6 +397,25 @@ function totales_(d) {
   return t;
 }
 
+/**
+ * El stock es un conteo, no un flujo: no se suma entre turnos ni entre envíos.
+ * Devuelve el reporte con el último conteo del turno o, sin turno, el último del día (C, B, A). null = sin conteo.
+ */
+function conteoStock_(datos, turno) {
+  if (!turno) return conteoStock_(datos, 'C') || conteoStock_(datos, 'B') || conteoStock_(datos, 'A');
+  return datos.filter(function (d) {
+    return d.turno === turno && (d.conteo || d.items.some(function (i) { return i.s === 'stock'; }));
+  }).pop() || null;
+}
+
+/** [083, 161, TM] del último conteo; vacíos si nadie contó. */
+function filaStock_(datos, turno, pesos) {
+  const d = conteoStock_(datos, turno);
+  if (!d) return ['', '', ''];
+  const st = totales_(d).st;
+  return [st['083'], st['161'], tmBigBag_(st['083'], st['161'], pesos)];
+}
+
 /** TM de big bag; vacío si falta el peso de un bolsón que sí tuvo despacho. */
 function tmBigBag_(n083, n161, pesos) {
   if ((n083 && !pesos['083']) || (n161 && !pesos['161'])) return '';
@@ -404,7 +427,8 @@ function escribirResumen_(reportes, cfg) {
   leerFotos_().forEach(function (f) { porReporte[f.reporte] = (porReporte[f.reporte] || 0) + 1; });
   reportes.forEach(function (r) {
     if (r.estado !== 'VIGENTE') return;
-    const f = dias[r.datos.fecha] = dias[r.datos.fecha] || { turnos: {}, items: [], fotos: 0 };
+    const f = dias[r.datos.fecha] = dias[r.datos.fecha] || { turnos: {}, items: [], datos: [], fotos: 0 };
+    f.datos.push(r.datos);
     f.fotos += porReporte[r.id] || 0;
     f.turnos[r.datos.turno] = true;
     f.items = f.items.concat(r.datos.items);
@@ -413,15 +437,35 @@ function escribirResumen_(reportes, cfg) {
   const filas = Object.keys(dias).sort().map(function (k) {
     const t = totales_(dias[k]);
     saldo += t.gen - t.avance;
-    return [aFecha_(k), Object.keys(dias[k].turnos).sort().join(', '), t.granel, t.bb['083'], t.bb['161'],
-      t.st['083'], t.st['161'], t.bb['083'] + t.bb['161'], tmBigBag_(t.bb['083'], t.bb['161'], cfg.pesos),
-      tmBigBag_(t.st['083'], t.st['161'], cfg.pesos), t.gen, t.avance, saldo, t.orden, dias[k].fotos];
+    const st = filaStock_(dias[k].datos, '', cfg.pesos);
+    return [aFecha_(k), Object.keys(dias[k].turnos).sort().join(', '), t.granel, t.bb['083'], t.bb['161'], st[0], st[1], t.bb['083'] + t.bb['161'], tmBigBag_(t.bb['083'], t.bb['161'], cfg.pesos),
+      st[2], t.gen, t.avance, saldo, t.orden, dias[k].fotos];
   });
-  const hoja = libro_().getSheetByName('Resumen diario');
-  encabezar_(hoja, COL_RESUMEN);
-  if (hoja.getLastRow() > 1) hoja.getRange(2, 1, hoja.getLastRow() - 1, COL_RESUMEN.length).clearContent();
+  reescribir_('Resumen diario', COL_RESUMEN, filas);
+
+  const porTurno = [];
+  Object.keys(dias).sort().forEach(function (k) {
+    Object.keys(dias[k].turnos).sort().forEach(function (turno) {
+      const datos = dias[k].datos.filter(function (d) { return d.turno === turno; });
+      const t = totales_({ items: [].concat.apply([], datos.map(function (d) { return d.items; })) });
+      porTurno.push([aFecha_(k), turno, seguro_(datos.map(function (d) { return d.reporta; }).join(', ')), t.granel,
+        t.bb['083'], t.bb['161'], t.bb['083'] + t.bb['161'], tmBigBag_(t.bb['083'], t.bb['161'], cfg.pesos)]
+        .concat(filaStock_(datos, turno, cfg.pesos)));
+    });
+  });
+  reescribir_('Por turno', COL_TURNOS, porTurno);
+}
+
+/** Reemplaza el contenido de una pestaña calculada; la crea si falta. */
+function reescribir_(nombre, titulos, filas) {
+  const ss = libro_();
+  const hoja = ss.getSheetByName(nombre) || ss.insertSheet(nombre);
+  encabezar_(hoja, titulos);
+  if (hoja.getLastRow() > 1) hoja.getRange(2, 1, hoja.getLastRow() - 1, titulos.length).clearContent();
   asegurarFilas_(hoja, filas.length + 2);
-  if (filas.length) hoja.getRange(2, 1, filas.length, COL_RESUMEN.length).setValues(filas);
+  if (!filas.length) return;
+  hoja.getRange(2, 1, filas.length, 1).setNumberFormat('dd/mm/yyyy');
+  hoja.getRange(2, 1, filas.length, titulos.length).setValues(filas);
 }
 
 /* ---------- PDF diario ---------- */
@@ -453,7 +497,7 @@ function htmlPdf_(fecha, datos, cfg) {
   const L = listas_();
   const suma = function (s, c, p, turno) {
     let n = 0;
-    datos.forEach(function (d) {
+    (s === 'stock' ? [].concat(conteoStock_(datos, turno) || []) : datos).forEach(function (d) {
       if (turno && d.turno !== turno) return;
       d.items.forEach(function (i) {
         if (i.s === s && (c === null || i.c === c) && (p === null || i.p === p)) n += i.v;
@@ -487,13 +531,14 @@ function htmlPdf_(fecha, datos, cfg) {
       return r;
     };
     return '<h2>' + titulo + '</h2><table class="g"><tr><th class="n" rowspan="2">Concepto</th>' +
-      TURNOS.map(function (t) { return th('Turno ' + t, subs.length); }).join('') + th('Total', subs.length) + '</tr><tr>' +
+      TURNOS.map(function (t) { return th('Turno ' + t, subs.length); }).join('') + th(s === 'stock' ? 'Último conteo' : 'Total', subs.length) + '</tr><tr>' +
       TURNOS.concat(['']).map(function () { return abrev.map(function (a) { return th(a); }).join(''); }).join('') + '</tr>' +
       conceptos(s, lista).map(function (c) { return fila(c, vals(c)); }).join('') + fila('Total', vals(null), true) + '</table>';
   };
   const n083 = suma('bigbag', null, '083');
   const n161 = suma('bigbag', null, '161');
   const tm = tmBigBag_(n083, n161, cfg.pesos);
+  const conteo = conteoStock_(datos, '');
   const kpi = function (t, v) { return '<td class="k"><b>' + v + '</b><br>' + t + '</td>'; };
   const ubic = datos.map(function (d) { return d.ubicacion; })
     .filter(function (u, i, a) { return u && a.indexOf(u) === i; }).join(', ');
@@ -512,18 +557,19 @@ function htmlPdf_(fecha, datos, cfg) {
     'h2{font-size:10pt;margin:5px 0 1px;page-break-after:avoid}table.g th{color:#2f2d30;border-bottom:2px solid #2f2d30;font-size:7.5pt;padding:2px}' +
     'table.g td{border-bottom:1px solid #d9d9dc;text-align:center;padding:1px 2px}' +
     'table.g .n{text-align:left;width:24%}tr.t td{font-weight:bold;background:#f1f1f3}' +
-    '.k{border:1px solid #d9d9dc;text-align:center;padding:4px;font-size:7.5pt;width:16%}.k b{font-size:14pt}' +
+    '.k{border:1px solid #d9d9dc;text-align:center;padding:4px;font-size:7.5pt;width:16%}.k b{font-size:13pt}' +
     '</style></head><body><table><tr><td><img src="' + LOGO_PACASMAYO + '" width="150"></td>' +
     '<td style="text-align:right"><img src="' + LOGO_MANPOWER + '" width="64"></td></tr></table>' +
     '<h1>Reporte diario de despachos y reprocesos</h1><p>Fecha: <b>' + fecha.split('-').reverse().join('/') + '</b>' +
     (faltan.length ? ' &nbsp; Turnos sin reporte: <b>' + faltan.join(', ') + '</b>' : '') + '</p>' +
-    '<table><tr>' + kpi('TM granel / bombona', suma('granel', null, null)) + kpi('Big bags despachados', n083 + n161) +
+    '<table><tr>' + kpi('TM granel / bombona', suma('granel', null, null)) + kpi('Big bags producidos', n083 + n161) +
     kpi('TM en big bag (aprox.)', tm === '' ? 'Falta peso' : tm) +
-    kpi('Big bags a stock APT', suma('stock', null, null)) + kpi('Reproceso generado', suma('gen', null, null)) +
+    kpi('Big bags en stock APT', conteo ? suma('stock', null, null) : 'Sin conteo') + kpi('Reproceso generado', suma('gen', null, null)) +
     kpi('Reproceso avanzado', suma('avance', null, null)) + '</tr></table>' +
     simple('Granel / Bombona (TM)', 'granel', L['Mangas']) +
-    doble('Despacho Big Bag (bolsones)', 'bigbag', L['Cementos'], BOLSONES, BOLSONES) +
-    doble('Despacho Big Bag Stock (bolsones)' + (ubic ? ' - Ubicación: ' + esc_(ubic) : ''), 'stock', L['Cementos'], BOLSONES, BOLSONES) +
+    doble('Producción Big Bag (bolsones)', 'bigbag', L['Cementos'], BOLSONES, BOLSONES) +
+    doble('Stock Big Bag que queda de turnos anteriores (bolsones)' + (ubic ? ' - Ubicación: ' + esc_(ubic) : '') +
+      (conteo ? ' - Último conteo: turno ' + conteo.turno : ' - Sin conteo'), 'stock', L['Cementos'], BOLSONES, BOLSONES) +
     simple('Generación de reprocesos (bolsones)', 'gen', L['Causas de reproceso']) +
     simple('Avance de reproceso (bolsones)', 'avance', ['Avance']) +
     doble('Personal', 'personal', L['Frentes'], ROLES, ['Oper.', 'Ayud.', 'Ay. bomb.']) +
